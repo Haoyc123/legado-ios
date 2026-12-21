@@ -368,42 +368,18 @@ struct ReaderChapterSlider: View {
 
     var body: some View {
         let count = directory.readableIndices.count
-        let previewNumber = preview.map { Int($0) }
-        let number = previewNumber ?? currentNumber
-        let isScrubbing = previewNumber != nil
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if let previewNumber, directory.readableIndices.indices.contains(previewNumber - 1) {
-                    Text(directory.rows[directory.readableIndices[previewNumber - 1]].title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                } else {
-                    Text("第 \(currentNumber) 章 · 共 \(count) 章")
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Group {
-                    if let previewNumber {
-                        Text("\(previewNumber) / \(count)")
-                    } else {
-                        Text(progress, format: .percent.precision(.fractionLength(0)))
-                    }
-                }
-                .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                .foregroundStyle(isScrubbing ? ReadingTheme.onAccent : .secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    isScrubbing
-                        ? ReadingTheme.accentFill
-                        : Color.primary.opacity(isNight ? 0.10 : 0.06),
-                    in: Capsule()
-                )
-            }
-            .padding(.horizontal, 2)
+        let number = preview.map { Int($0) } ?? currentNumber
+        VStack(spacing: 10) {
+            // While the slider moves, this is the title of the chapter it points at.
+            Text(directory.readableIndices.indices.contains(number - 1)
+                 ? directory.rows[directory.readableIndices[number - 1]].title : " ")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 2)
+                .accessibilityIdentifier("reader.chapterTitle")
 
             HStack(spacing: 8) {
                 if let onStepChapter {
