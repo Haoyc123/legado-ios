@@ -251,6 +251,7 @@ struct ReaderScrollView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            selectionController.drawSpokenSentence()
             guard !applying else { return }
             #if DEBUG
             if let offset = awaitingDecelerationOffset, scrollView.isDecelerating,

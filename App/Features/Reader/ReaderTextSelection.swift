@@ -174,6 +174,9 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
     private var onChange: (ReaderTextSelection?) -> Void = { _ in }
     private var selection: ReaderTextSelection?
     private let fill = CAShapeLayer()
+    private let spoken = CAShapeLayer()
+    private var spokenSentence: (chapter: Int, range: NSRange)?
+    private var spacingBelowLine: CGFloat = 0
     private let handles = CAShapeLayer()
     private var start = CGPoint.zero
     private var end = CGPoint.zero
@@ -198,7 +201,30 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    /// Drawn over the page like a selection, so following the voice never lays out the text again.
+    func drawSpokenSentence() {
+        guard let view, let spokenSentence else { spoken.removeFromSuperlayer(); return }
+        let rects = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
+            .flatMap { $0.rectangles(for: spokenSentence.range) }
+        let path = UIBezierPath()
+        for var rect in rects {
+            rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2)
+            path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        spoken.bounds = view.bounds
+        spoken.position = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        if spoken.superlayer == nil { view.layer.addSublayer(spoken) }
+        spoken.path = path.cgPath
+        CATransaction.commit()
+    }
+
     func update(_ configuration: ReaderTextView) {
+        spokenSentence = configuration.spokenRange.map { (configuration.chapterIndex, $0) }
+        spoken.fillColor = UIColor(ReadingTheme.coral).withAlphaComponent(configuration.usesDarkPaper ? 0.30 : 0.20).cgColor
+        spacingBelowLine = max(configuration.lineSpacing - 3, 0)
+        drawSpokenSentence()
         onChange = configuration.onSelectionChange
         press.isEnabled = configuration.isSelectable && !configuration.holdsDisplayedPage
         handles.fillColor = (configuration.usesDarkPaper ? UIColor.systemOrange : UIColor(red: 0.72, green: 0.35, blue: 0.12, alpha: 1)).cgColor

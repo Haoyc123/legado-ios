@@ -213,6 +213,8 @@ struct ReaderTextView: UIViewRepresentable {
     var adjacentChapterIndex: (Int) -> Int? = { _ in nil }
     var chapterPreview: (Int) async -> ReaderScrollChapter? = { _ in nil }
     var highlights: [ReaderHighlightSpan] = []
+    /// The sentence being read aloud in the current chapter.
+    var spokenRange: NSRange?
     var selection: ReaderTextSelection?
     var onSelectionChange: (ReaderTextSelection?) -> Void = { _ in }
 
@@ -984,6 +986,7 @@ struct ReaderTextView: UIViewRepresentable {
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            selectionController.drawSpokenSentence()
             guard !parent.holdsDisplayedPage, !isApplyingContent, pendingPagePosition == nil else { return }
             guard let view = scrollView as? UITextView, !view.text.isEmpty else { return }
             if parent.isLoadingNextChapter, !didRequestLoadingCancellation {

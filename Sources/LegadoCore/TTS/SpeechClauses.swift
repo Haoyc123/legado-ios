@@ -3,7 +3,7 @@ import Foundation
 /// How fast an offline voice speaks and how long it rests, in seconds. The rests
 /// do not scale with the speed.
 struct SpeechPacing: Equatable, Sendable {
-    var speed = 0.85
+    var speed = 0.8
     var sentence = 0.6
     /// Zero leaves commas to the model instead of reading the parts separately.
     var comma = 0.25
@@ -39,6 +39,8 @@ struct SpeechPacing: Equatable, Sendable {
         for field in Field.allCases {
             guard let value = (defaults.object(forKey: field.rawValue) as? NSNumber)?.doubleValue, value.isFinite else { continue }
             pacing[keyPath: field.path] = min(max(value, field.range.lowerBound), field.range.upperBound)
+            // Speeds have one decimal. A former 0.85 becomes the slower 0.8.
+            if field == .speed { pacing.speed = (pacing.speed * 10).rounded(.toNearestOrEven) / 10 }
         }
         return pacing
     }

@@ -51,7 +51,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         play.tap()
         XCTAssertTrue(app.buttons["停止试听"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["停止试听"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["试听bingjiao（青年男声）"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["试听清朗青年"].waitForExistence(timeout: 5))
         attachScreenshot(app)
         app.buttons["cast.aliases"].tap()
         XCTAssertTrue(app.navigationBars["编辑别名"].waitForExistence(timeout: 5))
@@ -86,7 +86,10 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(reader.waitForExistence(timeout: 5))
         if !app.buttons["朗读"].exists { reader.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() }
         app.buttons["朗读"].tap()
-        let edit = app.buttons["多人朗读设置"]
+        let voice = app.buttons["reader.listen.voice"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
+        voice.tap()
+        let edit = app.buttons["调整角色与音色"]
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(cues.firstMatch.waitForExistence(timeout: 5))
@@ -96,6 +99,87 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["暂停朗读"].waitForExistence(timeout: 5))
         app.buttons["停止"].tap()
         XCTAssertTrue(app.buttons["朗读"].waitForExistence(timeout: 5))
+    }
+
+    func testListenCapsuleChangesSpeedAndVoiceFoldsAndCloses() throws {
+        try requireOfflineVoice()
+        let app = launchShortChapterReader(chapter: String(repeating: "春雨落在乌篷船的顶上，河面泛起细密的涟漪。远处的灯塔亮了一下，又慢慢暗了下去。\n", count: 12))
+        let start = app.buttons["reader.listen.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        start.tap()
+        let pause = app.buttons["暂停朗读"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        attachScreenshot(app)
+
+        // The capsule stays when the reader menu is hidden.
+        app.textViews["reader.text"].coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["目录"])
+        wait(for: [hidden], timeout: 5)
+        XCTAssertTrue(pause.isHittable)
+
+        let speed = app.buttons["reader.listen.speed"]
+        for value in ["1.2x", "0.8x"] {
+            speed.tap()
+            let choice = app.buttons[value].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+            expectation(for: NSPredicate(format: "value == %@", value), evaluatedWith: speed)
+            waitForExpectations(timeout: 5)
+            XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        }
+
+        let voice = app.buttons["reader.listen.voice"]
+        for name in ["清朗青年", "沉稳霸总"] {
+            voice.tap()
+            let choice = app.buttons[name].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            choice.tap()
+            XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        }
+
+        // The cover folds and unfolds the capsule. A swipe to the right also folds it.
+        let cover = app.buttons["reader.listen.cover"]
+        cover.tap()
+        XCTAssertTrue(app.buttons["展开朗读菜单"].waitForExistence(timeout: 5))
+        XCTAssertFalse(pause.exists)
+        attachScreenshot(app)
+        cover.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        pause.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: voice.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
+        XCTAssertTrue(app.buttons["展开朗读菜单"].waitForExistence(timeout: 5))
+        XCTAssertFalse(pause.exists)
+        cover.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+
+        app.buttons["reader.listen.close"].tap()
+        let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: cover)
+        wait(for: [closed], timeout: 5)
+        XCTAssertFalse(start.exists)
+    }
+
+    func testListenCapsuleInEveryReadingMode() throws {
+        try requireOfflineVoice()
+        let long = String(repeating: "春雨落在乌篷船的顶上，河面泛起细密的涟漪。远处的灯塔亮了一下。\n", count: 20)
+        for (name, arguments) in [
+            ("night", ["-themeMode", "2", "-linkReadingAppearance", "YES", "-readerTheme", "night"]),
+            ("e-ink", ["-themeMode", "3"]),
+            ("scroll", ["-pageAnim", "3"]),
+            ("by page", ["-readAloudByPage", "YES"])
+        ] {
+            let app = launchShortChapterReader(chapter: long, extra: arguments)
+            app.buttons["reader.listen.start"].tap()
+            XCTAssertTrue(app.buttons["暂停朗读"].waitForExistence(timeout: 10), name)
+            Thread.sleep(forTimeInterval: 7)
+            XCTAssertTrue(app.buttons["暂停朗读"].isHittable, name)
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "Listen capsule " + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            app.buttons["reader.listen.close"].tap()
+            XCTAssertTrue(app.buttons["reader.listen.start"].waitForExistence(timeout: 5), name)
+            app.terminate()
+        }
     }
 
     func testReaderCastSettingsAddRoleAndReviewChapter() {
@@ -207,7 +291,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue((reader.value as? String ?? "").contains("第22章"))
     }
 
-    private func launchShortChapterReader(byPage: Bool = false, chapterTimer: Int = 0, chapter: String? = nil, night: Bool = false) -> XCUIApplication {
+    private func launchShortChapterReader(byPage: Bool = false, chapterTimer: Int = 0, chapter: String? = nil, night: Bool = false,
+                                          extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -216,8 +301,13 @@ final class ReaderScrollGestureTests: XCTestCase {
             "-ttsChapterTimer", String(chapterTimer), "-ttsTimer", "0"
         ]
         if night { app.launchArguments += ["-themeMode", "2", "-linkReadingAppearance", "YES", "-readerTheme", "night"] }
+        app.launchArguments += extra
         app.launchEnvironment["LEGADO_TEST_CHAPTER"] = chapter
         app.launch()
+        guard !extra.contains("-pageAnim") else {
+            XCTAssertTrue(app.collectionViews["reader.continuous"].waitForExistence(timeout: 15))
+            return app
+        }
         let body = app.textViews["reader.text"]
         XCTAssertTrue(body.waitForExistence(timeout: 15))
         XCTAssertTrue((body.value as? String ?? "").contains("第21章"))
@@ -1524,6 +1614,10 @@ final class ReaderScrollGestureTests: XCTestCase {
         clearOption.tap()
         let clearedPill = expectation(for: NSPredicate { _, _ in timerPill.label == "定时停止" }, evaluatedWith: nil)
         wait(for: [clearedPill], timeout: 5)
+
+        // The start button belongs to the reader menu, which settings closed.
+        if !app.buttons["目录"].exists { menuCenter.tap() }
+        XCTAssertTrue(app.buttons["目录"].waitForExistence(timeout: 5))
 
         stop.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 5))

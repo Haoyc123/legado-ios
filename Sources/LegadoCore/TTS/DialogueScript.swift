@@ -55,6 +55,30 @@ struct DialogueScript: Sendable {
         voiceHints = parser.voiceHints
     }
 
+    /// One narrator reads everything, so no speaker has to be found.
+    init(narrating text: String) {
+        self.text = text
+        fingerprint = ""
+        voiceHints = [:]
+        var masked = Array(text.utf16)
+        if text.contains("<") {
+            for span in ChapterImageMarkup.ranges(in: text) {
+                let range = NSRange(span, in: text)
+                for index in range.location..<NSMaxRange(range) { masked[index] = Self.attachment }
+            }
+        }
+        units = masked
+        let body = text as NSString
+        var paragraphs: [Cue] = []
+        var location = 0
+        while location < body.length {
+            let range = body.lineRange(for: NSRange(location: location, length: 0))
+            paragraphs.append(Cue(range: range, role: .narration))
+            location = NSMaxRange(range)
+        }
+        cues = paragraphs
+    }
+
     static func digest(_ string: String) -> String {
         SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
