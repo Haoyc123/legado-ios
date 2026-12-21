@@ -51,7 +51,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         play.tap()
         XCTAssertTrue(app.buttons["停止试听"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["停止试听"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["试听bingjiao（青年男声）"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["试听清朗青年"].waitForExistence(timeout: 5))
         attachScreenshot(app)
         app.buttons["cast.aliases"].tap()
         XCTAssertTrue(app.navigationBars["编辑别名"].waitForExistence(timeout: 5))

@@ -16,11 +16,11 @@ enum ZhLLVoice: Int, CaseIterable, Identifiable, Sendable {
 
     var name: String {
         switch self {
-        case .suyingxue: "suyingxue（清亮女声）"
-        case .gunian: "gunian（低沉男声）"
-        case .fushiyu: "fushiyu（成熟女声）"
-        case .bingjiao: "bingjiao（青年男声）"
-        case .bazong: "bazong（低沉男声）"
+        case .suyingxue: "清亮少女"
+        case .gunian: "低沉大叔"
+        case .fushiyu: "成熟姐姐"
+        case .bingjiao: "清朗青年"
+        case .bazong: "沉稳霸总"
         }
     }
 
