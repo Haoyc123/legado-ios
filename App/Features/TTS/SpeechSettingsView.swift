@@ -95,7 +95,7 @@ struct ZhLLPacingSections<Leading: View>: View {
                 Text(title)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(ReadingTheme.surface, in: Capsule())
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(ZhLLActionStyle())
