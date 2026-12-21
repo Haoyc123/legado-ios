@@ -33,7 +33,7 @@ final class ReaderSpeechControllerTests: XCTestCase {
         await restored.prepare(content: chapter + "。", chapter: "1")
         XCTAssertTrue(restored.overrides.isEmpty)
         restored.open(Book(bookUrl: "https://book.test/2", name: "山河", origin: "https://book.test"))
-        XCTAssertFalse(restored.profile.enabled)
+        XCTAssertTrue(restored.profile.enabled, "A new book starts with a cast")
         XCTAssertNil(restored.script)
         XCTAssertTrue(restored.profile.manual.isEmpty)
     }
@@ -219,8 +219,8 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertEqual(requests.count, 3)
         XCTAssertEqual(requests.first { $0.text == "第1句。" }?.voice, .fushiyu)
         let pacing = SpeechPacing.stored()
-        XCTAssertEqual(requests.first { $0.text == "第0句。" }?.trailing, max(pacing.speaker, pacing.sentence))
-        XCTAssertEqual(requests.first { $0.text == "第1句。" }?.trailing, max(pacing.paragraph, pacing.speaker, pacing.sentence))
+        XCTAssertEqual(requests.first { $0.text == "第0句。" }?.trailing, pacing.sentence)
+        XCTAssertEqual(requests.first { $0.text == "第1句。" }?.trailing, max(pacing.paragraph, pacing.sentence))
         XCTAssertTrue(controller.awaitsContinuation)
         XCTAssertNil(controller.errorMessage)
     }

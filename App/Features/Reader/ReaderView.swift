@@ -3383,16 +3383,12 @@ struct ReaderView: View {
 
     @ViewBuilder private func speechPlaybackSettings(preview: ReaderSpeechController) -> some View {
         if speechInstallation.isInstalled {
-            ZhLLPacingSections(preview: preview)
+            ZhLLPacingSections(preview: preview) {
+                Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
+            }
         } else {
+            Section { Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock) }
             Section("离线语音") { OfflineSpeechModelControls(installation: speechInstallation) }
-        }
-        Section {
-            Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
-        } header: {
-            Text("屏幕")
-        } footer: {
-            Text("边听边看时不自动锁屏。")
         }
     }
 

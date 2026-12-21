@@ -51,7 +51,7 @@ struct ZhLLPacingView: View {
     @StateObject private var preview = ReaderSpeechController(preview: true)
 
     var body: some View {
-        Form { ZhLLPacingSections(preview: preview) }
+        Form { ZhLLPacingSections(preview: preview) { EmptyView() } }
             .navigationTitle("语速和停顿")
             .navigationBarTitleDisplayMode(.inline)
             .onDisappear { preview.stop() }
@@ -59,35 +59,46 @@ struct ZhLLPacingView: View {
 }
 
 /// The owner of the preview stops it when the form closes.
-struct ZhLLPacingSections: View {
+struct ZhLLPacingSections<Leading: View>: View {
     @ObservedObject var preview: ReaderSpeechController
+    @ViewBuilder let leading: () -> Leading
     @State private var pacing = SpeechPacing.stored()
 
     var body: some View {
         Section {
+            leading()
             control("语速", .speed, step: 0.1)
-        } footer: {
-            Text("数值越小越慢，1 为模型原速。")
+            control("句末停顿", .sentence, step: 0.1)
+            control("逗号停顿", .comma, step: 0.05)
+            control("对白前停顿", .quotation, step: 0.1)
+            control("换段停顿", .paragraph, step: 0.1)
         }
         Section {
-            control("句末", .sentence, step: 0.1)
-            control("逗号", .comma, step: 0.05)
-            control("引出对白", .quotation, step: 0.1)
-            control("换人说话", .speaker, step: 0.1)
-            control("换段", .paragraph, step: 0.1)
-        } header: {
-            Text("停顿")
-        } footer: {
-            Text("换人和换段同时出现时取较长的停顿。逗号设为 0 时由模型自己停顿。")
-        }
-        Section {
-            Button(preview.hasActivePlayback ? "停止试听" : "试听",
-                   systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill", action: togglePreview)
-            if let message = preview.errorMessage {
-                Text(message).font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: 12) {
+                action(preview.hasActivePlayback ? "停止试听" : "试听",
+                       icon: preview.hasActivePlayback ? "stop.fill" : "play.fill", perform: togglePreview)
+                action("恢复默认", icon: "arrow.counterclockwise") { update(.init()) }
+                    .disabled(pacing == .init())
             }
-            Button("恢复默认") { update(.init()) }.disabled(pacing == .init())
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } footer: {
+            if let message = preview.errorMessage { Text(message) }
         }
+    }
+
+    /// Two buttons share the row, so each needs its own style to keep its own taps.
+    private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+                Text(title)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(ReadingTheme.surface, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ZhLLActionStyle())
     }
 
     private func update(_ value: SpeechPacing) {
@@ -98,7 +109,7 @@ struct ZhLLPacingSections: View {
 
     private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
         let value = pacing[keyPath: field.path]
-        return Stepper("\(title)：\(String(format: field == .speed ? "%.1f" : "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
+        return Stepper("\(title)：\(field == .speed ? String(format: "%.1f", value) : String(format: "%g 秒", value))", value: Binding(
             get: { value },
             // Repeated steps would otherwise drift away from round values.
             set: {
@@ -124,6 +135,16 @@ struct ZhLLPacingSections: View {
             CastPart(line: .init(text: line.2, role: line.0, offset: index, startsParagraph: line.3),
                      voice: line.1)
         }, from: 0, continues: false)
+    }
+}
+
+private struct ZhLLActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
+            .opacity(configuration.isPressed ? 0.5 : 1)
     }
 }
 
