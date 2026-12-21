@@ -70,6 +70,10 @@ final class RuleEditorUITests: XCTestCase {
                 body.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             }
             XCTAssertTrue(change.waitForExistence(timeout: 10))
+            let menu = XCTAttachment(screenshot: app.screenshot())
+            menu.name = "Reader menu of a book with a source"
+            menu.lifetime = .keepAlways
+            add(menu)
             change.tap()
             let candidate = app.buttons.matching(NSPredicate(
                 format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "sourceSwitch.candidate.", "搜索延迟回归源"
