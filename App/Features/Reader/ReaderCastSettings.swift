@@ -114,7 +114,7 @@ struct ReaderCastSettings<Playback: View>: View {
     let content: String
     let currentOffset: Int?
     let onClose: (Bool) -> Void
-    @ViewBuilder let playback: () -> Playback
+    @ViewBuilder let playback: (ReaderSpeechController) -> Playback
     @StateObject private var sample = ReaderSpeechController(preview: true)
     @State private var initial: ReaderCastProfile?
     @State private var adding = false
@@ -146,14 +146,16 @@ struct ReaderCastSettings<Playback: View>: View {
     var body: some View {
         ReadingNavigationStack {
             Group {
-                if page == 0 { castPage } else { Form { playback() } }
+                if page == 0 { castPage } else { Form { playback(sample) } }
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle("朗读设置")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { showHelp = true } label: {
-                        Image(systemName: "questionmark.circle").accessibilityLabel("多人朗读帮助")
+                    if page == 0 {
+                        Button { showHelp = true } label: {
+                            Image(systemName: "questionmark.circle").accessibilityLabel("多人朗读帮助")
+                        }
                     }
                 }
                 ToolbarItem(placement: .principal) {
@@ -174,7 +176,7 @@ struct ReaderCastSettings<Playback: View>: View {
                 Text("角色和音色按书保存在本机。轻点角色换声或设置别名，点播放键试听。在「刚才读到」中点说话人可改正这一句的归属。\n\n声音在本机合成，书籍正文留在设备上。")
             }
         }
-        .tint(CastStyle.tint)
+        .tint(page == 0 ? CastStyle.tint : ReadingTheme.accent)
         .onAppear {
             if initial == nil { initial = cast.profile }
         }

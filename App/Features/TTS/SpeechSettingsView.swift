@@ -48,43 +48,52 @@ struct ZhLLVoicePicker: View {
 }
 
 struct ZhLLPacingView: View {
-    @State private var pacing = SpeechPacing.stored()
     @StateObject private var preview = ReaderSpeechController(preview: true)
 
     var body: some View {
-        Form {
-            Section {
-                control("语速", .speed, step: 0.1)
-            } footer: {
-                Text("数值越小越慢，1 为模型原速。")
-            }
-            Section {
-                control("句末", .sentence, step: 0.1)
-                control("逗号", .comma, step: 0.05)
-                control("引出对白", .quotation, step: 0.1)
-                control("换人说话", .speaker, step: 0.1)
-                control("换段", .paragraph, step: 0.1)
-            } header: {
-                Text("停顿")
-            } footer: {
-                Text("换人和换段同时出现时取较长的停顿。逗号设为 0 时由模型自己停顿。")
-            }
-            Section {
-                Button(preview.hasActivePlayback ? "停止试听" : "试听",
-                       systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill", action: togglePreview)
-                if let message = preview.errorMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("恢复默认") { pacing = .init() }.disabled(pacing == .init())
-            }
+        Form { ZhLLPacingSections(preview: preview) }
+            .navigationTitle("语速和停顿")
+            .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { preview.stop() }
+    }
+}
+
+/// The owner of the preview stops it when the form closes.
+struct ZhLLPacingSections: View {
+    @ObservedObject var preview: ReaderSpeechController
+    @State private var pacing = SpeechPacing.stored()
+
+    var body: some View {
+        Section {
+            control("语速", .speed, step: 0.1)
+        } footer: {
+            Text("数值越小越慢，1 为模型原速。")
         }
-        .navigationTitle("语速和停顿")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: pacing) { value in
-            value.store()
-            preview.reloadPacing()
+        Section {
+            control("句末", .sentence, step: 0.1)
+            control("逗号", .comma, step: 0.05)
+            control("引出对白", .quotation, step: 0.1)
+            control("换人说话", .speaker, step: 0.1)
+            control("换段", .paragraph, step: 0.1)
+        } header: {
+            Text("停顿")
+        } footer: {
+            Text("换人和换段同时出现时取较长的停顿。逗号设为 0 时由模型自己停顿。")
         }
-        .onDisappear { preview.stop() }
+        Section {
+            Button(preview.hasActivePlayback ? "停止试听" : "试听",
+                   systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill", action: togglePreview)
+            if let message = preview.errorMessage {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+            }
+            Button("恢复默认") { update(.init()) }.disabled(pacing == .init())
+        }
+    }
+
+    private func update(_ value: SpeechPacing) {
+        pacing = value
+        value.store()
+        preview.reloadPacing()
     }
 
     private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
@@ -92,13 +101,18 @@ struct ZhLLPacingView: View {
         return Stepper("\(title)：\(String(format: field == .speed ? "%.1f" : "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
             get: { value },
             // Repeated steps would otherwise drift away from round values.
-            set: { pacing[keyPath: field.path] = ($0 * 100).rounded() / 100 }
+            set: {
+                var next = pacing
+                next[keyPath: field.path] = ($0 * 100).rounded() / 100
+                update(next)
+            }
         ), in: field.range, step: step)
         .accessibilityIdentifier("pacing.\(field.rawValue)")
     }
 
     private func togglePreview() {
         if preview.hasActivePlayback { preview.stop(); return }
+        preview.reloadPacing()
         let lines: [(DialogueScript.Role, ZhLLVoice, String, Bool)] = [
             (.narration, .bazong, "小船靠岸时，天刚刚亮。", false),
             (.narration, .bazong, "林秋回过头，轻声问：", false),
