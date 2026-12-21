@@ -688,6 +688,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, AVAudioPlayerDel
 
     private func playBufferedAudio(_ data: Data) throws {
         let player = try AVAudioPlayer(data: data)
+        player.muteInSimulator()
         player.delegate = self
         player.prepareToPlay()
         audioPlayer = player
@@ -762,6 +763,7 @@ extension ReaderSpeechController {
 
         init(data: Data) throws {
             player = try AVAudioPlayer(data: data)
+            player.muteInSimulator()
             guard player.prepareToPlay() else { throw CocoaError(.fileReadCorruptFile) }
         }
     }
@@ -817,5 +819,14 @@ extension ReaderSpeechController {
                 fail(error.localizedDescription)
             }
         }
+    }
+}
+
+private extension AVAudioPlayer {
+    /// The simulator plays through the Mac's speakers, so tests there stay silent.
+    func muteInSimulator() {
+        #if targetEnvironment(simulator)
+        volume = 0
+        #endif
     }
 }

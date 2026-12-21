@@ -54,7 +54,7 @@ struct ZhLLPacingView: View {
     var body: some View {
         Form {
             Section {
-                control("语速", .speed, step: 0.05)
+                control("语速", .speed, step: 0.1)
             } footer: {
                 Text("数值越小越慢，1 为模型原速。")
             }
@@ -89,7 +89,7 @@ struct ZhLLPacingView: View {
 
     private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
         let value = pacing[keyPath: field.path]
-        return Stepper("\(title)：\(String(format: "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
+        return Stepper("\(title)：\(String(format: field == .speed ? "%.1f" : "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
             get: { value },
             // Repeated steps would otherwise drift away from round values.
             set: { pacing[keyPath: field.path] = ($0 * 100).rounded() / 100 }

@@ -26,11 +26,11 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
         HStack(spacing: 0) {
             if isActive { coverButton } else { startButton }
             if isExpanded {
-                controls.transition(.opacity)
+                controls.padding(.leading, ReaderListenSpacing.gap / 2).transition(.opacity)
             }
         }
         .padding(.leading, isActive ? 7 : 0)
-        .padding(.trailing, isExpanded ? 6 : (isActive ? 7 : 0))
+        .padding(.trailing, isExpanded ? 8 : (isActive ? 7 : 0))
         .frame(height: Self.buttonSize)
         .foregroundStyle(.primary)
         .background {
@@ -77,10 +77,11 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
                     .background {
                         Circle().stroke(Color.primary.opacity(0.14), lineWidth: 2.5)
                         Circle().trim(from: 0, to: min(max(progress, 0), 1))
-                            .stroke(isEInk ? Color.primary : ReadingTheme.coral, style: .init(lineWidth: 2.5, lineCap: .round))
+                            .stroke(Color.primary, style: .init(lineWidth: 2.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                     }
-                    .frame(width: 48, height: 48).contentShape(Rectangle())
+                    .padding(1.25)
+                    .readerListenItem()
             }
             .accessibilityLabel(isPlaying ? "暂停朗读" : "继续朗读")
             timer()
@@ -90,7 +91,7 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 48).contentShape(Rectangle())
+                    .readerListenItem(drawnWidth: 11.5)
             }
             .accessibilityLabel("停止")
             .accessibilityIdentifier("reader.listen.close")
@@ -104,6 +105,19 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
         func body(content: Content) -> some View {
             content.rotationEffect(.degrees(-180 * (1 - amount))).scaleEffect(max(amount, 0.01)).opacity(amount)
         }
+    }
+}
+
+private enum ReaderListenSpacing {
+    /// The space between the visible edges of two neighbours.
+    static let gap: CGFloat = 20
+}
+
+extension View {
+    /// The label of a control in the capsule. Half of the gap belongs to each side, so the targets touch and the gaps are equal.
+    /// A symbol passes the width it draws, because its image has empty edges.
+    func readerListenItem(drawnWidth: CGFloat? = nil) -> some View {
+        fixedSize().frame(width: drawnWidth).padding(.horizontal, ReaderListenSpacing.gap / 2).frame(height: 48).contentShape(Rectangle())
     }
 }
 

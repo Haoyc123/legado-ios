@@ -1864,49 +1864,43 @@ struct ReaderView: View {
                 }
                 Divider()
             }
-            Section("按时间定时") {
-                ForEach([15, 20, 30, 45, 60], id: \.self) { minutes in
-                    Button {
-                        ttsTimer = minutes
-                        speech.setSleepTimer(minutes: minutes)
-                    } label: {
-                        if speech.sleepTimerRemainingSeconds > 0 && ttsTimer == minutes {
-                            Label("\(minutes) 分钟", systemImage: "checkmark")
-                        } else {
-                            Text("\(minutes) 分钟")
-                        }
-                    }
+            // Inline pickers keep the titles aligned beside the checkmark.
+            Picker("按时间定时", selection: Binding(
+                get: { speech.sleepTimerRemainingSeconds > 0 ? ttsTimer : 0 },
+                set: { minutes in
+                    ttsTimer = minutes
+                    speech.setSleepTimer(minutes: minutes)
                 }
+            )) {
+                ForEach([15, 20, 30, 45, 60], id: \.self) { Text("\($0) 分钟").tag($0) }
             }
-            Section("按章节定时") {
-                ForEach([(1, "读完本章停止"), (2, "读完 2 章停止"), (3, "读完 3 章停止")], id: \.0) { count, title in
-                    Button {
-                        ttsChapterTimer = count
-                        speechChaptersRemaining = count
-                    } label: {
-                        if speechChaptersRemaining > 0 && ttsChapterTimer == count {
-                            Label(title, systemImage: "checkmark")
-                        } else {
-                            Text(title)
-                        }
-                    }
+            .pickerStyle(.inline)
+            Picker("按章节定时", selection: Binding(
+                get: { speechChaptersRemaining > 0 ? ttsChapterTimer : 0 },
+                set: { count in
+                    ttsChapterTimer = count
+                    speechChaptersRemaining = count
                 }
+            )) {
+                Text("读完本章停止").tag(1)
+                Text("读完 2 章停止").tag(2)
+                Text("读完 3 章停止").tag(3)
             }
+            .pickerStyle(.inline)
         } label: {
             Group {
                 if speech.sleepTimerRemainingSeconds > 0 {
                     Text(ReaderSpeechController.formattedSleepTimerClock(seconds: speech.sleepTimerRemainingSeconds))
-                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 14, weight: .semibold).monospacedDigit())
                 } else if speechChaptersRemaining > 0 {
-                    Text("\(speechChaptersRemaining) 章").font(.system(size: 13, weight: .semibold))
+                    Text("\(speechChaptersRemaining)章").font(.system(size: 14, weight: .semibold))
                 } else {
-                    Image(systemName: "timer").font(.system(size: 18, weight: .medium))
+                    Image(systemName: "timer").font(.system(size: 18, weight: .medium)).fixedSize().frame(width: 18)
                 }
             }
-            .foregroundStyle(active && !isEInkChrome ? ReadingTheme.coral : Color.primary)
+            .foregroundStyle(Color.primary)
             .lineLimit(1)
-            .fixedSize()
-            .frame(minWidth: 44, minHeight: 48).contentShape(Rectangle())
+            .readerListenItem()
         }
         .accessibilityIdentifier("reader.speech.sleepTimer")
         .accessibilityLabel(speechSleepTimerLabel)
@@ -1914,23 +1908,22 @@ struct ReaderView: View {
 
     private var speechSpeedMenu: some View {
         Menu {
-            Picker("语速", selection: $speechSpeed) {
-                ForEach([1.5, 1.3, 1.15, 1, 0.85, 0.7, 0.6], id: \.self) { Text(speedLabel($0)).tag($0) }
+            Picker("语速", selection: Binding(get: { SpeechPacing.stored().speed }, set: { speechSpeed = $0 })) {
+                ForEach([1.5, 1.3, 1.2, 1.1, 1.0, 0.9, 0.8, 0.7, 0.6], id: \.self) { Text(speedLabel($0)).tag($0) }
             }
         } label: {
-            Text(speedLabel(speechSpeed))
+            Text(speedLabel(SpeechPacing.stored().speed))
                 .font(.system(size: 14, weight: .semibold).monospacedDigit())
                 .foregroundStyle(Color.primary)
-                .fixedSize()
-                .frame(minWidth: 48, minHeight: 48).contentShape(Rectangle())
+                .readerListenItem()
         }
         .onChange(of: speechSpeed) { _ in speech.reloadPacing() }
         .accessibilityLabel("语速")
-        .accessibilityValue(speedLabel(speechSpeed))
+        .accessibilityValue(speedLabel(SpeechPacing.stored().speed))
         .accessibilityIdentifier("reader.listen.speed")
     }
 
-    private func speedLabel(_ speed: Double) -> String { String(format: "%gx", speed) }
+    private func speedLabel(_ speed: Double) -> String { String(format: "%.1fx", speed) }
 
     private var speechVoiceMenu: some View {
         Menu {
@@ -1945,7 +1938,7 @@ struct ReaderView: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color.primary)
-                .frame(width: 44, height: 48).contentShape(Rectangle())
+                .readerListenItem(drawnWidth: 17)
         }
         .onChange(of: zhLLVoice) { _ in applyVoice() }
         .accessibilityLabel("音色")
