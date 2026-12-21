@@ -74,6 +74,33 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertNil(cast.profile.choice(for: .narration))
     }
 
+    func testNarrationReadsEachSentenceWithItsSourceOffset() {
+        let text = "雨停了。天亮了。\n林公子笑道：“走吧。别回头！”"
+        let parts = ReaderCast.narration(of: text, voice: .gunian, range: nil)
+        XCTAssertEqual(parts.map(\.line.text).joined(), text.replacingOccurrences(of: "\n", with: ""))
+        XCTAssertGreaterThan(parts.count, 3)
+        for part in parts {
+            XCTAssertEqual(part.voice, .gunian)
+            XCTAssertEqual(part.line.role, .narration)
+            let range = NSRange(location: part.line.offset, length: part.line.text.utf16.count)
+            XCTAssertEqual((text as NSString).substring(with: range), part.line.text)
+        }
+        // Reading from the middle of a sentence keeps the sentences before it and skips only its start.
+        let later = ReaderCast.narration(of: text, voice: .gunian, range: nil, startAt: 5)
+        XCTAssertEqual(later.first?.line.text, "雨停了。")
+        XCTAssertTrue(later.contains { $0.line.offset == 5 && $0.line.text == "亮了。" })
+    }
+
+    func testSpeedsHaveOneDecimal() throws {
+        let suite = "speed-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for (stored, speed) in [(0.85, 0.8), (1.15, 1.2), (1.3, 1.3), (0.6, 0.6)] {
+            defaults.set(stored, forKey: SpeechPacing.Field.speed.rawValue)
+            XCTAssertEqual(SpeechPacing.stored(in: defaults).speed, speed)
+        }
+    }
+
     func testCastSavedWithRemovedEnginesKeepsItsCharactersAndGetsOfflineVoices() throws {
         let suite = "removed-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

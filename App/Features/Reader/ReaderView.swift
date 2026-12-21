@@ -119,7 +119,6 @@ struct ReaderView: View {
     @State private var progressSaveTask: Task<Void, Never>?
     @State private var progressSaveGeneration = 0
     @State private var speechStartGeneration = 0
-    @State private var speechStartPoint: (segment: Int, position: Int)?
     @State private var speechChaptersRemaining = 0
     @State private var isSavingBookmark = false
     @State private var bookmarksToRemove: [Bookmark]?
@@ -794,18 +793,6 @@ struct ReaderView: View {
                 DispatchQueue.main.async {
                     guard chapter == model.chapterLoadGeneration, speech.castPosition == offset else { return }
                     readerJumpPosition = offset
-                }
-            }
-            .onChange(of: speech.currentSegmentIndex) { index in
-                guard speech.hasActivePlayback, speech.castPosition == nil, model.paragraphs.indices.contains(index), !readAloudByPage else { return }
-                let generation = speechStartGeneration
-                let chapter = model.currentIndex
-                let position = speechStartPoint.flatMap { $0.segment == index ? $0.position : nil } ?? model.paragraphs[index].id
-                readerJumpPosition = nil
-                DispatchQueue.main.async {
-                    guard speech.hasActivePlayback, speech.castPosition == nil, generation == speechStartGeneration,
-                          chapter == model.currentIndex, index == speech.currentSegmentIndex else { return }
-                    readerJumpPosition = position
                 }
             }
             .onChange(of: readAloudByPage) { _ in
@@ -1828,13 +1815,6 @@ struct ReaderView: View {
         .accessibilityLabel("更多")
     }
 
-    private var speakingRole: DialogueScript.Role {
-        guard let name = speech.speaker else { return .narration }
-        if name == DialogueScript.Role.narration.label { return .narration }
-        if name == DialogueScript.Role.dialogue.label { return .dialogue }
-        return .named(name)
-    }
-
     private var hasActiveSpeechSleepTimer: Bool {
         speech.sleepTimerRemainingSeconds > 0 || speechChaptersRemaining > 0
     }
@@ -1890,10 +1870,10 @@ struct ReaderView: View {
         } label: {
             Group {
                 if speech.sleepTimerRemainingSeconds > 0 {
-                    Text(ReaderSpeechController.formattedSleepTimerClock(seconds: speech.sleepTimerRemainingSeconds))
+                    Text(ReaderSpeechController.formattedSleepTimerClock(seconds: speech.sleepTimerRemainingSeconds) + "后停")
                         .font(.system(size: 14, weight: .semibold).monospacedDigit())
                 } else if speechChaptersRemaining > 0 {
-                    Text("\(speechChaptersRemaining)章").font(.system(size: 14, weight: .semibold))
+                    Text("\(speechChaptersRemaining)章后停").font(.system(size: 14, weight: .semibold))
                 } else {
                     Image(systemName: "timer").font(.system(size: 18, weight: .medium)).fixedSize().frame(width: 18)
                 }
@@ -4025,7 +4005,6 @@ struct ReaderView: View {
         castLoad = nil
         castEdit = nil
         speechStartGeneration &+= 1
-        speechStartPoint = nil
         startsSpeechFromEPUB = false
         pendingPageSpeechPosition = nil
         speech.onPlaybackUnitFinished = nil
