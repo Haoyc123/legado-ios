@@ -6,18 +6,14 @@
 
 - 项目：<https://github.com/LegadoTeam/legado>。
 - 许可：GNU General Public License v3，完整文本见 [Legado-LICENSE.txt](App/Resources/Legado-LICENSE.txt)。
-- 材料：部分业务模块、默认 TXT 目录规则 [txtTocRule.json](App/Resources/txtTocRule.json) 和用于旧版数据迁移的 [retiredHttpTTS.json](App/Resources/retiredHttpTTS.json)。两份配置源自 `app/src/main/assets/defaultData/`，原作者署名保留在配置中。
+- 材料：部分业务模块、默认 TXT 目录规则 [txtTocRule.json](App/Resources/txtTocRule.json)，源自 `app/src/main/assets/defaultData/`，原作者署名保留在配置中。
+- 版权归 Legado 原作者及其贡献者。Aminark 于 2026-10-13 起修改应用品牌、界面与公开文档；后续修改日期和内容见 [CHANGELOG](CHANGELOG.md) 与 Git 历史。
 
 ## 离线中文语音
 
 - [sherpa-onnx 2.0.3](https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3)（Apache-2.0）和 [ONNX Runtime](https://github.com/microsoft/onnxruntime)（MIT）用于设备上的语音合成。
-- [MeloTTS 中文模型](https://huggingface.co/csukuangfj/vits-melo-tts-zh_en)（MIT，Copyright 2024 MyShell.ai）由用户在 App 内下载，模型许可证随模型一并保存。
+- [zh-ll 多音色中文模型](https://huggingface.co/csukuangfj/sherpa-onnx-vits-zh-ll)由社区提供，用 [VITS-fast-fine-tuning](https://github.com/Plachtaa/VITS-fast-fine-tuning) 训练，由用户在 App 内下载。模型页没有标明许可证，本仓库不分发模型文件；对外发布或商用前需要先确认授权。
 - 许可文本见 [OfflineTTS-LICENSE.txt](App/Resources/OfflineTTS-LICENSE.txt)。
-
-## MsEdgeTTS
-
-- [MsEdgeTTS 2.1.1](https://github.com/Migushthe2nd/MsEdgeTTS) 的 `SecMsGec.js` 原样用于 Edge 在线朗读连接。许可见 [MsEdgeTTS-LICENSE.txt](App/Resources/MsEdgeTTS-LICENSE.txt)。
-- 版权归 Legado 原作者及其贡献者。Aminark 于 2026-10-13 起修改应用品牌、界面与公开文档；后续修改日期和内容见 [CHANGELOG](CHANGELOG.md) 与 Git 历史。
 
 ## SwiftSoup
 

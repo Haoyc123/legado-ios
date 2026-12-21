@@ -1199,14 +1199,6 @@ final class ReaderViewModel: ObservableObject {
         return book
     }
 
-    @discardableResult
-    func setTTSEngine(_ value: String?) -> Book {
-        var config = book.readConfig ?? BookReadConfig()
-        config.ttsEngine = value
-        book.readConfig = config
-        return book
-    }
-
     func goPrevious(position: Int = 0) { if let value = navigationIndex(direction: -1) { select(index: value, position: position) } }
     func goNext(position: Int = 0) { if let value = navigationIndex(direction: 1) { select(index: value, position: position) } }
 

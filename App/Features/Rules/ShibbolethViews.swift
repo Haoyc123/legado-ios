@@ -52,7 +52,7 @@ final class ShibbolethClipboard: ObservableObject {
     }
 
     func confirm(_ item: Request, bookSources: SourceLibraryModel, rss: RSSLibraryModel,
-                 rules: ReplaceRuleLibraryModel, tts: HttpTTSLibraryModel) async {
+                 rules: ReplaceRuleLibraryModel) async {
         guard !importing else { return }
         importing = true
         defer { importing = false }
@@ -67,7 +67,7 @@ final class ShibbolethClipboard: ObservableObject {
         case .replaceRule:
             message = await rules.importText(token, report: false).detail
         case .httpTTS:
-            message = await tts.importText(token) ?? "朗读引擎已导入。"
+            message = "朗读只使用离线语音，不能导入朗读引擎。"
         case .dictRule, .textTocRule:
             break
         }

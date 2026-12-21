@@ -19,7 +19,7 @@
 | `Tests/LegadoAppModelsTests/` | 页面模型回归 |
 | `Tests/LegadoReaderTests/` | iOS 阅读器与网页桥接测试 |
 | `Tests/LegadoReaderUITests/` | 模拟器 UI 与阅读链路测试 |
-| `App/Resources/` | 默认 TXT 目录规则、HTTP TTS 配置和第三方许可证 |
+| `App/Resources/` | 默认 TXT 目录规则和第三方许可证 |
 | `scripts/` | 自检与源码导出 |
 
 ## 本章评论

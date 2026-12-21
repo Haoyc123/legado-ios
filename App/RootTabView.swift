@@ -21,7 +21,6 @@ struct RootTabView: View {
     @EnvironmentObject private var replaceRules: ReplaceRuleLibraryModel
     @AppStorage("autoDetectImportShibboleth") private var autoDetectImportShibboleth = false
     @StateObject private var clipboard = ShibbolethClipboard()
-    @StateObject private var tts = HttpTTSLibraryModel()
     @State private var wasInBackground = false
 
     init(incomingBackupURL: Binding<URL?> = .constant(nil)) {
@@ -119,7 +118,6 @@ struct RootTabView: View {
         }
         .readingTabBarBackground()
         .environmentObject(clipboard)
-        .environmentObject(tts)
         .onAppear {
             if autoDetectImportShibboleth { clipboard.startObserving() }
         }
@@ -139,7 +137,7 @@ struct RootTabView: View {
         ), presenting: clipboard.request) { request in
             Button(request.kind == .bookSource ? "下载并预览" : "确认导入") {
                 Task {
-                    await clipboard.confirm(request, bookSources: sourceLibrary, rss: rss, rules: replaceRules, tts: tts)
+                    await clipboard.confirm(request, bookSources: sourceLibrary, rss: rss, rules: replaceRules)
                 }
             }
             Button("取消", role: .cancel) {}
@@ -1806,7 +1804,7 @@ private struct SettingsView: View {
             .accessibilityLabel("外观")
             .accessibilityValue(appearanceTitle)
             .accessibilityIdentifier("profile.appearance")
-            settingLink("在线朗读", icon: "waveform") { HttpTTSManagementView() }
+            settingLink("朗读", icon: "waveform") { SpeechSettingsView() }
             settingLink("书签", icon: "bookmark") { AllBookmarksView() }
             settingLink("阅读记录", icon: "clock", showsSeparator: false) {
                 ReadingHistoryView()

@@ -26,6 +26,7 @@ struct DialogueScript: Sendable {
         let text: String
         let role: Role
         let offset: Int
+        var startsParagraph = false
     }
 
     let text: String
@@ -77,7 +78,10 @@ struct DialogueScript: Sendable {
         return speech.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func lines(in selection: NSRange? = nil, overrides: [Int: Role] = [:]) -> [Line] {
+    /// Roles accepted by `clauses` are divided into short clauses, so an offline
+    /// voice starts quickly and pauses between them.
+    func lines(in selection: NSRange? = nil, overrides: [Int: Role] = [:],
+               clauses: (Role) -> Bool = { _ in false }) -> [Line] {
         guard let window = clipped(selection ?? NSRange(location: 0, length: units.count)) else { return [] }
         var lower = 0, upper = cues.count
         while lower < upper {
@@ -96,15 +100,16 @@ struct DialogueScript: Sendable {
             guard overlap.length > 0 else { continue }
             let words = excerpt(overlap)
             let role = overrides[cue.id] ?? cue.role
+            let byClause = clauses(role)
             var remaining = words[...]
             var offset = overlap.location
             while !remaining.isEmpty {
-                let cut = Self.speechBreak(in: remaining)
+                let cut = byClause ? SpeechClauses.end(in: remaining) : Self.speechBreak(in: remaining)
                 let part = remaining[..<cut]
                 if part.contains(where: { $0.isLetter || $0.isNumber || $0.isSymbol }) {
                     let text = cut == words.endIndex && offset == overlap.location
                         ? words : part.trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append(Line(text: text, role: role, offset: offset))
+                    lines.append(Line(text: text, role: role, offset: offset, startsParagraph: startsParagraph(at: offset)))
                 }
                 guard cut != words.endIndex else { break }
                 let next = remaining[cut...].drop(while: \.isWhitespace)
@@ -122,6 +127,17 @@ struct DialogueScript: Sendable {
             }
         }
         return lines
+    }
+
+    private func startsParagraph(at offset: Int) -> Bool {
+        var index = offset
+        while index > 0 {
+            index -= 1
+            let unit = units[index]
+            if unit == 10 || unit == 13 || unit == 0x2029 { return true }
+            guard unit == Self.attachment || UnicodeScalar(unit).map(CharacterSet.whitespaces.contains) == true else { return false }
+        }
+        return false
     }
 
     /// Keep network requests short without changing the identity of a cue.
@@ -163,7 +179,7 @@ private struct SpeakerReader {
            | (?:序章|楔子|尾声|後記|后记|番外)(?:\s|[：:]|$) )
         """#, options: .allowCommentsAndWhitespace)
     private static let speech = try! NSRegularExpression(pattern: #"""
-        (?: 轻轻|不禁|忽然|突然|微微|冷冷|低声|小声|轻声|大声|沉声|厉声|高声|柔声|缓缓|平静|淡淡|轻笑|笑着
+        (?: 苦笑|冷笑|微笑|大笑|轻轻|不禁|忽然|突然|微微|冷冷|低声|小声|轻声|大声|沉声|厉声|高声|柔声|缓缓|平静|淡淡|轻笑|笑着
           | 开口|继续|连忙|急忙|随口|接着|又|也|忙|便|才|只|地|着|笑|喊|问|答|怒|叹|反|追|回|叫|喝|低|惊
           | 补充|抢先|忍不住|压低声音|轻|厉|冷|急|忙不迭|輕聲|低聲|笑著 ){0,5}
         (?: 询问|回答|说道|问道|答道|笑道|喊道|叹道|说完|开口|说|问|道|喊|答|叫|吼|喝|嚷|嘀咕|解释|提醒|呢喃
@@ -174,7 +190,7 @@ private struct SpeakerReader {
     private static let action = try! NSRegularExpression(pattern: #"""
         (?: 微微|轻轻|连忙|又|也|咧嘴 )?
         (?: 笑了笑|笑了|苦笑|轻笑|一笑|微笑|抿嘴|摆了摆手|挥了挥手|摇了摇头|摇摇头|点了点头|点点头|抬起头
-          | 低下头|抬头|低头|转过身|转身|皱眉|皱了皱眉|叹了口气|叹气|看了他一眼|看了她一眼|点头|摇头|回头
+          | 低下头|抬头|低头|转过身|转身|皱眉|皱了皱眉|皱起眉头|皱起眉|叹了口气|叹气|看了他一眼|看了她一眼|点头|摇头|回头
           | 起身|沉默片刻|顿了顿|停了停|冷哼一声|一愣|一怔|愣了愣|咬牙|咳嗽一声|笑出声|點頭|搖頭 )(?:后|着|道)?$
         """#, options: .allowCommentsAndWhitespace)
     private static let nonNames: Set<String> = [
@@ -335,19 +351,28 @@ private struct SpeakerReader {
         }
         if !colon, let preceding = before.last, !"。！？!?".contains(preceding) {
             if "”」』’\"＂".contains(preceding), lastLine == line, let name = recent.last { return .named(name) }
+            // 他皱眉，“你又来晚了！” is speech, while 所谓，“梦想”而已 is a quoted term.
+            if "，,".contains(preceding), Self.endsSentence(text, start: start, end: end) {
+                if let candidate = actor(in: last), let role = identify(candidate, line: line) { return role }
+                if lastLine == line, let name = recent.last { return .named(name) }
+                return .dialogue
+            }
             return .narration
         }
         if let candidate = actor(in: tail), let role = identify(candidate, line: line) { return role }
         if let head = after.first, head.isLetter, !colon {
             // “梦想”是… is a quoted term. “等一下！”门突然开了。 is speech.
-            let sentenceEnd = end - start >= 3 ? UnicodeScalar(text.character(at: end - 2)) : nil
-            guard let sentenceEnd, "。！？!?…".unicodeScalars.contains(sentenceEnd) else { return .narration }
-            return .dialogue
+            return Self.endsSentence(text, start: start, end: end) ? .dialogue : .narration
         }
         if before.isEmpty, recent.count == 2, line == lastLine + 1, let prior = recent.first {
             return identify(prior, line: line) ?? .dialogue
         }
         return .dialogue
+    }
+
+    private static func endsSentence(_ text: NSString, start: Int, end: Int) -> Bool {
+        guard end - start >= 3, let mark = UnicodeScalar(text.character(at: end - 2)) else { return false }
+        return "。！？!?…".unicodeScalars.contains(mark)
     }
 
     private func labelSubject(_ label: String) -> String? {

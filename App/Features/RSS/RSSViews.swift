@@ -1,6 +1,5 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import AVFoundation
 import UIKit
 import Photos
 
@@ -345,13 +344,14 @@ private struct RSSArticleDetailView: View {
     @State private var speechText = ""
     @State private var reloadID = UUID()
     @State private var forceRefresh = false
-    @StateObject private var speech = RSSSpeechController()
+    @StateObject private var speech = ReaderSpeechController(preview: true)
+    @AppStorage("zhLLTtsVoice") private var speechVoice = ZhLLVoice.narrator
     @State private var nativeRoute: RSSNativeRoute?
     private enum MenuDestination { case login, editSource, debugSource }
     @State private var menuDestination: MenuDestination?
 
     var body: some View {
-        let speechIsActive = speech.isSpeaking || speech.isPaused
+        let speechIsActive = speech.hasActivePlayback
         Group {
             if let mode {
                 RSSWebReaderView(mode: mode, source: source, onTextChange: { speechText = $0 }, onAction: handleWebAction)
@@ -373,7 +373,8 @@ private struct RSSArticleDetailView: View {
             ToolbarItem(placement: .primaryAction) {
                 Menu("阅读操作", systemImage: "ellipsis.circle") {
                     Button(speechIsActive ? "停止朗读" : "朗读正文", systemImage: speechIsActive ? "stop.fill" : "speaker.wave.2.fill") {
-                        speechIsActive ? speech.stop() : speech.speak(speechText)
+                        speech.reloadPacing()
+                        speech.toggle(text: speechText, voice: speechVoice)
                     }.disabled(!speechIsActive && speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     Button("刷新", systemImage: "arrow.clockwise") { forceRefresh = true; reloadID = UUID() }
                     if let url = URL(string: article.link) { Link("浏览器打开", destination: url) }
@@ -395,6 +396,10 @@ private struct RSSArticleDetailView: View {
             case nil: EmptyView()
             }
         }
+        .alert("朗读失败", isPresented: Binding(get: { speech.errorMessage != nil }, set: { if !$0 { speech.clearError() } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(speech.errorMessage ?? "") }
+        .onDisappear { speech.stop() }
         .task(id: "\(article.id):\(reloadID)") {
             mode = nil
             speechText = ""
@@ -594,27 +599,6 @@ struct RSSPhotoView: View {
             }
         }
     }
-}
-
-@MainActor
-private final class RSSSpeechController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    @Published private(set) var isSpeaking = false
-    private let synthesizer = AVSpeechSynthesizer()
-    var isPaused: Bool { synthesizer.isPaused }
-
-    override init() { super.init(); synthesizer.delegate = self }
-    func speak(_ text: String) {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return }
-        synthesizer.stopSpeaking(at: .immediate)
-        let utterance = AVSpeechUtterance(string: value)
-        utterance.voice = AVSpeechSynthesisVoice(language: "zh-CN")
-        synthesizer.speak(utterance)
-        isSpeaking = true
-    }
-    func stop() { synthesizer.stopSpeaking(at: .immediate); isSpeaking = false }
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { Task { @MainActor in self.isSpeaking = false } }
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { Task { @MainActor in self.isSpeaking = false } }
 }
 
 private struct RSSExportDocument: FileDocument {

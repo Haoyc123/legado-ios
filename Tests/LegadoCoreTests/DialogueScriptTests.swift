@@ -117,6 +117,16 @@ struct DialogueScriptTests {
         #expect(script.lines().allSatisfy { $0.role == .narration })
     }
 
+    @Test func speechAfterACommaAndWrySmilesKeepTheirSpeaker() {
+        let text = """
+        “再等？”苏姑娘皱起眉头，“你昨天也是这么说的！”
+        林舟苦笑道：“昨天是昨天。”
+        他抬起手，“梦想”而已。
+        """
+        let lines = DialogueScript(text: text).lines()
+        #expect(lines.map(\.role) == [.named("苏姑娘"), .narration, .named("苏姑娘"), .narration, .named("林舟"), .narration])
+    }
+
     @Test func scriptStyleLabelsCoverQuotedWordsAndSpokenText() {
         let text = """
            林安：听说过“山海经”吗？
