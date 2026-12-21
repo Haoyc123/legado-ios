@@ -12,9 +12,6 @@ struct SpeechPacing: Equatable, Sendable {
     var speaker = 0.7
     var paragraph = 0.9
 
-    /// One short rest after every sentence, for voices without their own settings.
-    static let uniform = Self(speed: 1, sentence: 0.3, comma: 0, quotation: 0.3, speaker: 0.3, paragraph: 0.3)
-
     enum Field: String, CaseIterable {
         case speed = "zhLLSpeed"
         case sentence = "zhLLSentencePause"

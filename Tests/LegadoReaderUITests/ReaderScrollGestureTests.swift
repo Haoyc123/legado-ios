@@ -4,8 +4,10 @@ import Vision
 
 @MainActor
 final class ReaderScrollGestureTests: XCTestCase {
-    func testSystemSpeechContinuesAcrossChaptersWhileReaderIsInBackground() async throws {
-        try await exerciseBackgroundSpeech(engine: "", byPage: false)
+    private func requireOfflineVoice() throws {
+        guard ProcessInfo.processInfo.environment["LEGADO_TEST_OFFLINE_TTS"] == "1" else {
+            throw XCTSkip("Install the offline voice model in the test app and set TEST_RUNNER_LEGADO_TEST_OFFLINE_TTS=1")
+        }
     }
 
     private func openCastSettings(_ app: XCUIApplication) -> XCUIElement {
@@ -23,7 +25,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         return toggle
     }
 
-    func testReaderVoicePickerAndPreviewInNightMode() {
+    func testReaderVoicePickerAndPreviewInNightMode() throws {
+        try requireOfflineVoice()
         let app = launchShortChapterReader(chapter: "林秋问：“今晚还去看灯吗？”\n叶青答道：“当然。”", night: true)
         let enabled = openCastSettings(app)
         let wasEnabled = enabled.value as? String == "1"
@@ -48,8 +51,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         play.tap()
         XCTAssertTrue(app.buttons["停止试听"].firstMatch.waitForExistence(timeout: 4))
         app.buttons["停止试听"].firstMatch.tap()
-        app.segmentedControls.buttons["Edge"].tap()
-        XCTAssertTrue(app.buttons["试听晓晓（普通话女声）"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["试听bingjiao（青年男声）"].waitForExistence(timeout: 5))
         attachScreenshot(app)
         app.buttons["cast.aliases"].tap()
         XCTAssertTrue(app.navigationBars["编辑别名"].waitForExistence(timeout: 5))
@@ -60,7 +62,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.navigationBars["多人朗读"].buttons["完成"].tap()
     }
 
-    func testCastPlaysDialogueAndReturnsToCurrentCueForEditing() {
+    func testCastPlaysDialogueAndReturnsToCurrentCueForEditing() throws {
+        try requireOfflineVoice()
         let app = launchShortChapterReader(byPage: true, chapter: """
         春雨落在乌篷船的顶上，河面泛起细密的涟漪。
         林秋轻声问：“对岸那盏灯，昨晚也亮着吗？”
@@ -148,13 +151,14 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(app.textViews["reader.text"].waitForExistence(timeout: 5))
     }
 
-    func testPausedSpeechCanResumeAndStopFromReaderToolbar() {
+    func testPausedSpeechCanResumeAndStopFromReaderToolbar() throws {
+        try requireOfflineVoice()
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
             "-uiDemo", "-uiDemoReader", "-uiDemoReaderMenu", "-uiScrollRegression",
             "-pageAnim", "0", "-clickActionMiddleRight", "13", "-readAloudByPage", "NO",
-            "-ttsFollowSys", "NO", "-ttsSpeechRate", "3", "-ttsTimer", "0", "-appTtsEngine", ""
+            "-ttsTimer", "0"
         ]
         app.launch()
         let reader = app.textViews["reader.text"]
@@ -180,14 +184,18 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 5))
     }
 
-    func testOfflineSpeechContinuesAcrossChaptersWhileReaderIsInBackground() async throws {
-        guard ProcessInfo.processInfo.environment["LEGADO_TEST_MELO_TTS"] == "1" else {
-            throw XCTSkip("Install the MeloTTS model in the test app and set LEGADO_TEST_MELO_TTS=1")
-        }
-        try await exerciseBackgroundSpeech(engine: "builtin:melo", byPage: true)
+    func testSpeechContinuesAcrossChaptersWhileReaderIsInBackground() async throws {
+        try requireOfflineVoice()
+        try await exerciseBackgroundSpeech(byPage: false)
+    }
+
+    func testPagedSpeechContinuesAcrossChaptersWhileReaderIsInBackground() async throws {
+        try requireOfflineVoice()
+        try await exerciseBackgroundSpeech(byPage: true)
     }
 
     func testSpeechChapterTimerStopsAfterTwoChapters() throws {
+        try requireOfflineVoice()
         let app = launchShortChapterReader(chapterTimer: 2)
         let reader = app.textViews["reader.text"]
         app.buttons["朗读"].tap()
@@ -199,13 +207,13 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue((reader.value as? String ?? "").contains("第22章"))
     }
 
-    private func launchShortChapterReader(engine: String = "", byPage: Bool = false, chapterTimer: Int = 0, chapter: String? = nil, night: Bool = false) -> XCUIApplication {
+    private func launchShortChapterReader(byPage: Bool = false, chapterTimer: Int = 0, chapter: String? = nil, night: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
             "-uiDemo", "-uiDemoReader", "-uiDemoReaderMenu", "-uiScrollRegression", "-uiShortChapters",
-            "-pageAnim", "0", "-readAloudByPage", byPage ? "YES" : "NO", "-ttsFollowSys", "NO", "-ttsSpeechRate", "5",
-            "-ttsChapterTimer", String(chapterTimer), "-ttsTimer", "0", "-appTtsEngine", engine
+            "-pageAnim", "0", "-readAloudByPage", byPage ? "YES" : "NO",
+            "-ttsChapterTimer", String(chapterTimer), "-ttsTimer", "0"
         ]
         if night { app.launchArguments += ["-themeMode", "2", "-linkReadingAppearance", "YES", "-readerTheme", "night"] }
         app.launchEnvironment["LEGADO_TEST_CHAPTER"] = chapter
@@ -216,23 +224,14 @@ final class ReaderScrollGestureTests: XCTestCase {
         return app
     }
 
-    private func exerciseBackgroundSpeech(engine: String, byPage: Bool) async throws {
-        let app = launchShortChapterReader(engine: engine, byPage: byPage)
+    private func exerciseBackgroundSpeech(byPage: Bool) async throws {
+        let app = launchShortChapterReader(byPage: byPage)
         let body = app.textViews["reader.text"]
-        if !engine.isEmpty {
-            app.buttons["设置"].tap()
-            let picker = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全局朗读引擎")).firstMatch
-            for _ in 0..<10 where !picker.isHittable { app.swipeUp() }
-            XCTAssertTrue(picker.isHittable)
-            XCTAssertTrue("\(picker.label) \(picker.value ?? "")".contains("MeloTTS"))
-            app.buttons["完成"].tap()
-            body.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.4)).tap()
-        }
         app.buttons["朗读"].tap()
         XCTAssertTrue(app.buttons["停止"].waitForExistence(timeout: 5))
         XCUIDevice.shared.press(.home)
-        // Offline speech also has to initialize the model and synthesize each new chapter.
-        try await Task.sleep(nanoseconds: engine.isEmpty ? 15_000_000_000 : 40_000_000_000)
+        // Speech has to initialize the model and synthesize each new chapter.
+        try await Task.sleep(nanoseconds: 40_000_000_000)
         app.activate()
         let text = try XCTUnwrap(body.value as? String)
         let chapter = try XCTUnwrap((21...80).first { text.contains("第\($0)章") })
@@ -1481,13 +1480,13 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(advanced.waitForExistence(timeout: 5), "Rapid tapping in curl mode should advance at least 3 pages")
     }
 
-    func testSpeechSleepTimerUpdatesLiveWhenConfiguredDuringActiveSpeech() {
+    func testSpeechSleepTimerUpdatesLiveWhenConfiguredDuringActiveSpeech() throws {
+        try requireOfflineVoice()
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
             "-uiDemo", "-uiDemoReader", "-uiDemoReaderMenu", "-uiScrollRegression",
-            "-pageAnim", "0", "-readAloudByPage", "NO",
-            "-ttsFollowSys", "NO", "-ttsSpeechRate", "3", "-appTtsEngine", ""
+            "-pageAnim", "0", "-readAloudByPage", "NO"
         ]
         app.launch()
         let reader = app.textViews["reader.text"]

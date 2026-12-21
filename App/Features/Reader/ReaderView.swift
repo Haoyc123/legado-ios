@@ -1,4 +1,3 @@
-@preconcurrency import AVFoundation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -111,10 +110,7 @@ struct ReaderView: View {
     @State private var readerRenderRevision = 0
     @State private var isWaitingForNextChapter = false
     @State private var isWaitingForPreviousChapter = false
-    @State private var httpTTSEngines: [HttpTTS] = []
-    @State private var hasLoadedSpeechEngines = false
-    @State private var offlineInstallation = OfflineSpeechSynthesizer.InstallationState.checking
-    @State private var zhLLInstallation = OfflineSpeechSynthesizer.InstallationState.checking
+    @State private var speechInstallation = OfflineSpeechSynthesizer.InstallationState.checking
     @State private var startsSpeechFromEPUB = false
     @State private var speechChapterLoad: (generation: Int, task: Task<Void, Never>)?
     @State private var pendingEPUBProgression: Double?
@@ -165,14 +161,8 @@ struct ReaderView: View {
     @AppStorage("headerMode") private var headerMode = 0
     @AppStorage("footerMode") private var footerMode = 0
     @AppStorage("autoReadSpeed") private var autoReadSpeed = 10
-    @AppStorage("ttsFollowSys") private var ttsFollowSystem = true
-    @AppStorage("ttsSpeechRate") private var ttsSpeechRate = 5
-    @AppStorage("appTtsEngine") private var appTTSEngine = ""
-    @AppStorage("edgeTtsVoice") private var edgeSpeechVoice = EdgeSpeechVoice.xiaoxiao
     @AppStorage("zhLLTtsVoice") private var zhLLVoice = ZhLLVoice.narrator
-    @AppStorage("systemTtsVoice") private var systemTTSVoice = ""
     @AppStorage("readAloudByPage") private var readAloudByPage = false
-    @AppStorage("streamReadAloudAudio") private var streamReadAloudAudio = true
     @AppStorage("readAloudWakeLock") private var readAloudWakeLock = false
     @AppStorage("ignoreAudioFocus") private var ignoreAudioFocus = false
     @AppStorage("pauseReadAloudWhilePhoneCalls") private var pauseReadAloudWhilePhoneCalls = false
@@ -435,8 +425,7 @@ struct ReaderView: View {
             ReaderCastSettings(
                 cast: cast, book: model.book.name, chapter: castChapter, content: model.content,
                 currentOffset: castEdit?.offset,
-                engines: httpTTSEngines, offlineInstalled: offlineInstallation.isInstalled, zhLLInstalled: zhLLInstallation.isInstalled,
-                rate: ttsSpeechRate, followSystem: ttsFollowSystem, onClose: { closeCastSettings(changed: $0) }
+                onClose: { closeCastSettings(changed: $0) }
             )
         case .clickActions: clickActionSettings
         case .editor: contentEditor
@@ -631,19 +620,13 @@ struct ReaderView: View {
             guard pageAnimation == 3 else { return }
             await model.prepareContinuousReading(rules: model.usesReplaceRules ? replaceRules.rules : [])
         }
-        .task { await loadHTTPEngines() }
         .task(id: "\(model.book.bookUrl):\(model.chineseConverterMode.rawValue)") {
             cast.open(model.book)
             if isLocalEPUB { await model.prepareEPUBHierarchy() }
         }
         .task {
             for await state in await OfflineSpeechSynthesizer.shared.installationUpdates() {
-                offlineInstallation = state
-            }
-        }
-        .task {
-            for await state in await OfflineSpeechSynthesizer.zhLL.installationUpdates() {
-                zhLLInstallation = state
+                speechInstallation = state
             }
         }
         .task(id: imageFile) { await palette.loadBackground(imageFile) }
@@ -693,8 +676,6 @@ struct ReaderView: View {
                 startConfiguredSpeech(from: model.requestedPosition)
             }
         } else if startsSpeechFromEPUB {
-            if !hasLoadedSpeechEngines { await loadHTTPEngines() }
-            guard !Task.isCancelled, generation == model.chapterLoadGeneration, startsSpeechFromEPUB else { return }
             startsSpeechFromEPUB = false
             configureSpeech()
             startSpeechTimers()
@@ -1932,7 +1913,7 @@ struct ReaderView: View {
                                 Text(speech.speaker ?? "单人朗读").font(.subheadline.weight(.semibold)).lineLimit(1)
                                 Image(systemName: "chevron.right").font(.caption2.bold())
                             }
-                            Text(speech.playbackNotice ?? (speech.speaker == nil ? "设置多人朗读" : "调整角色与音色"))
+                            Text(speech.speaker == nil ? "设置多人朗读" : "调整角色与音色")
                                 .font(.caption).opacity(0.72).lineLimit(2)
                         }
                     }.frame(minHeight: 44).contentShape(Rectangle())
@@ -3549,59 +3530,13 @@ struct ReaderView: View {
                     }
                     .accessibilityIdentifier("reader.cast")
                     .disabled(castLoad != nil || speech.awaitsContinuation)
-                    Picker("全局朗读引擎", selection: globalTTSEngineBinding) {
-                        Text("系统 TTS").tag("")
-                        Text(EdgeSpeechSynthesizer.engineName).tag(EdgeSpeechSynthesizer.engineTag)
-                        if offlineInstallation.isInstalled {
-                            Text(OfflineSpeechSynthesizer.engineName).tag(OfflineSpeechSynthesizer.engineTag)
-                        }
-                        if zhLLInstallation.isInstalled {
-                            Text(OfflineSpeechModel.zhLL.engineName).tag(OfflineSpeechModel.zhLL.engineTag)
-                        }
-                        ForEach(httpTTSEngines) { engine in
-                            Text(engine.name).tag(String(engine.id))
-                        }
-                    }
-                    Picker("本书朗读引擎", selection: bookTTSEngineBinding) {
-                        Text("跟随全局").tag("__global__")
-                        Text("系统 TTS").tag("")
-                        Text(EdgeSpeechSynthesizer.engineName).tag(EdgeSpeechSynthesizer.engineTag)
-                        if offlineInstallation.isInstalled {
-                            Text(OfflineSpeechSynthesizer.engineName).tag(OfflineSpeechSynthesizer.engineTag)
-                        }
-                        if zhLLInstallation.isInstalled {
-                            Text(OfflineSpeechModel.zhLL.engineName).tag(OfflineSpeechModel.zhLL.engineTag)
-                        }
-                        ForEach(httpTTSEngines) { engine in
-                            Text(engine.name).tag(String(engine.id))
-                        }
-                    }
-                    if activeTTSEngineTag == EdgeSpeechSynthesizer.engineTag {
-                        EdgeSpeechVoicePicker(selection: $edgeSpeechVoice)
-                    }
-                    if activeTTSEngineTag == OfflineSpeechModel.zhLL.engineTag {
+                    if speechInstallation.isInstalled {
                         ZhLLVoicePicker(selection: $zhLLVoice)
+                        NavigationLink("语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
+                    } else {
+                        OfflineSpeechModelControls(installation: speechInstallation)
                     }
-                    if zhLLInstallation.isInstalled {
-                        NavigationLink("zh-ll 语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
-                    }
-                    if !offlineInstallation.isInstalled {
-                        OfflineSpeechModelControls(installation: offlineInstallation)
-                    }
-                    if !zhLLInstallation.isInstalled {
-                        OfflineSpeechModelControls(installation: zhLLInstallation, synthesizer: .zhLL)
-                    }
-                    Picker("系统声音", selection: $systemTTSVoice) {
-                        Text("系统默认中文声音").tag("")
-                        ForEach(systemTTSVoices, id: \.identifier) { voice in
-                            Text("\(voice.name)（\(voice.language)）").tag(voice.identifier)
-                        }
-                    }
-                    Toggle("跟随系统语速", isOn: $ttsFollowSystem)
-                    Stepper("朗读语速：\(ttsSpeechRate)", value: $ttsSpeechRate, in: 0...45)
-                        .disabled(ttsFollowSystem)
                     Toggle("按页朗读", isOn: $readAloudByPage)
-                    Toggle("流式播放在线音频", isOn: $streamReadAloudAudio)
                     Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
                     Toggle("导航/提示中断后自动续播", isOn: $ttsResumeAfterInterruption)
                     Toggle("忽略音频焦点", isOn: $ignoreAudioFocus)
@@ -4187,30 +4122,13 @@ struct ReaderView: View {
             return
         }
         if cast.profile.enabled {
-            speech.speakCast(cast.parts(range: nil, engines: httpTTSEngines, startAt: startPosition), from: startPosition)
+            speech.speakCast(cast.parts(range: nil, startAt: startPosition), from: startPosition)
             return
         }
         let offset = position ?? model.paragraphID(at: startPosition) ?? 0
         let (text, start) = model.speechText(from: offset)
         speechStartPoint = (start, offset)
-        if let engine = selectedSynthesisEngine {
-            speech.speakSynthesized(
-                engine,
-                text: text,
-                continuesAcrossChapters: true,
-                startSegment: start
-            )
-        } else if let engine = selectedHTTPEngine {
-            speech.speakHTTP(
-                engine: engine,
-                text: text,
-                continuesAcrossChapters: true,
-                startSegment: start
-            )
-            prefetchNextChapterSpeech(engine: engine)
-        } else {
-            speech.speak(text, continuesAcrossChapters: true, startSegment: start)
-        }
+        speech.speak(text, voice: zhLLVoice, continuesAcrossChapters: true, startSegment: start)
     }
 
     private func speakPage(at index: Int, from position: Int? = nil) {
@@ -4230,28 +4148,14 @@ struct ReaderView: View {
             return
         }
         if cast.profile.enabled {
-            let parts = cast.parts(range: pageRange, engines: httpTTSEngines)
+            let parts = cast.parts(range: pageRange)
             if parts.isEmpty { continueSpeechToNextPage(); return }
             speech.speakCast(parts, from: start)
             return
         }
         let pageText = ChapterInlineMedia(model.content).textForReading(model.content as NSString, range: pageRange)
         if pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continueSpeechToNextPage(); return }
-        if let engine = selectedSynthesisEngine {
-            speech.speakSynthesized(
-                engine,
-                text: pageText,
-                continuesAcrossChapters: true
-            )
-        } else if let engine = selectedHTTPEngine {
-            speech.speakHTTP(
-                engine: engine,
-                text: pageText,
-                continuesAcrossChapters: true
-            )
-        } else {
-            speech.speak(pageText, continuesAcrossChapters: true)
-        }
+        speech.speak(pageText, voice: zhLLVoice, continuesAcrossChapters: true)
     }
 
     private func continueSpeechToNextPage() {
@@ -4280,25 +4184,6 @@ struct ReaderView: View {
             readerJumpPosition = nextPosition
         }
         speakPage(at: nextPage, from: nextPosition)
-    }
-
-    private func prefetchNextChapterSpeech(engine: HttpTTS) {
-        let generation = model.chapterLoadGeneration
-        let speechGeneration = speechStartGeneration
-        let bookURL = model.book.bookUrl
-        let chapterIndex = model.currentIndex
-        Task {
-            guard let content = await model.nextSpeechContent(
-                rules: model.usesReplaceRules ? replaceRules.rules : []
-            ), selectedHTTPEngine?.id == engine.id,
-               generation == model.chapterLoadGeneration,
-               speechGeneration == speechStartGeneration,
-               bookURL == model.book.bookUrl, chapterIndex == model.currentIndex else { return }
-            let body = content as NSString
-            let prose = ChapterInlineMedia(content).textForReading(body, range: NSRange(location: 0, length: body.length))
-            guard speech.isSpeaking, !cast.profile.enabled else { return }
-            speech.prefetchHTTP(engine: engine, text: prose, limit: 1)
-        }
     }
 
     private func continueSpeechToNextChapter() {
@@ -4340,11 +4225,7 @@ struct ReaderView: View {
 
     private func configureSpeech() {
         speech.configure(
-            followsSystemRate: ttsFollowSystem,
-            speechRate: ttsSpeechRate,
             readByPage: readAloudByPage,
-            streamsHTTPAudio: streamReadAloudAudio,
-            voiceIdentifier: systemTTSVoice,
             ignoresAudioFocus: ignoreAudioFocus,
             pausesForPhoneCalls: pauseReadAloudWhilePhoneCalls,
             resumeTransientInterruptions: ttsResumeAfterInterruption,
@@ -4364,63 +4245,6 @@ struct ReaderView: View {
         return defaults.integer(forKey: "pageAnim")
     }
 
-    private var activeTTSEngineTag: String {
-        bookTTSEngineTag ?? globalTTSEngineTag
-    }
-
-    private var globalTTSEngineTag: String {
-        supportsTTSEngine(appTTSEngine) ? appTTSEngine : ""
-    }
-
-    private var globalTTSEngineBinding: Binding<String> {
-        Binding(get: { globalTTSEngineTag }, set: { value in
-            if supportsTTSEngine(value) { appTTSEngine = value }
-        })
-    }
-
-    private var selectedSynthesisEngine: ReaderSpeechController.SynthesisEngine? {
-        switch activeTTSEngineTag {
-        case EdgeSpeechSynthesizer.engineTag: .edge(edgeSpeechVoice)
-        case OfflineSpeechSynthesizer.engineTag: .offline
-        case OfflineSpeechModel.zhLL.engineTag: .zhLL(zhLLVoice)
-        default: nil
-        }
-    }
-
-    private var bookTTSEngineTag: String? {
-        guard let tag = model.book.readConfig?.ttsEngine, supportsTTSEngine(tag) else { return nil }
-        return tag
-    }
-
-    private func supportsTTSEngine(_ tag: String) -> Bool {
-        if tag == OfflineSpeechSynthesizer.engineTag { return offlineInstallation.isInstalled }
-        if tag == OfflineSpeechModel.zhLL.engineTag { return zhLLInstallation.isInstalled }
-        return tag.isEmpty || tag == EdgeSpeechSynthesizer.engineTag
-            || httpTTSEngines.contains { String($0.id) == tag }
-    }
-
-    private var selectedHTTPEngine: HttpTTS? {
-        guard let id = Int64(activeTTSEngineTag) else { return nil }
-        return httpTTSEngines.first { $0.id == id }
-    }
-
-    private var systemTTSVoices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix("zh") }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    private var bookTTSEngineBinding: Binding<String> {
-        Binding(
-            get: { bookTTSEngineTag ?? "__global__" },
-            set: { value in
-                guard value == "__global__" || supportsTTSEngine(value) else { return }
-                let updated = model.setTTSEngine(value == "__global__" ? nil : value)
-                saveReaderSetting(updated) { $0.ttsEngine = updated.readConfig?.ttsEngine }
-            }
-        )
-    }
-
     private func readerSettingErrorPresented(inSettings: Bool) -> Binding<Bool> {
         Binding(get: { readerSettingSaveError != nil && (activeSheet == .settings) == inSettings },
                 set: { if !$0 { readerSettingSaveError = nil } })
@@ -4432,24 +4256,6 @@ struct ReaderView: View {
             if !(await library.updateReadConfig(for: updated, change)) {
                 readerSettingSaveError = "本次设置仅在当前阅读中生效。" + (library.errorMessage ?? "书架记录已变化，请重新打开书籍后再试。")
             }
-        }
-    }
-
-    private func loadHTTPEngines() async {
-        if offlineInstallation == .checking {
-            let snapshot = await OfflineSpeechSynthesizer.shared.currentInstallationState()
-            if !Task.isCancelled, offlineInstallation == .checking { offlineInstallation = snapshot }
-        }
-        if zhLLInstallation == .checking {
-            let snapshot = await OfflineSpeechSynthesizer.zhLL.currentInstallationState()
-            if !Task.isCancelled, zhLLInstallation == .checking { zhLLInstallation = snapshot }
-        }
-        let values = try? await HttpTTSLibraryModel.loadStoredEngines()
-        guard !Task.isCancelled, let values else { return }
-        httpTTSEngines = values
-        hasLoadedSpeechEngines = true
-        if appTTSEngine != OfflineSpeechSynthesizer.engineTag, appTTSEngine != OfflineSpeechModel.zhLL.engineTag, !supportsTTSEngine(appTTSEngine) {
-            appTTSEngine = ""
         }
     }
 }

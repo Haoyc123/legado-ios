@@ -1,4 +1,3 @@
-import AVFoundation
 import SwiftUI
 
 enum CastStyle {
@@ -108,11 +107,6 @@ struct ReaderCastSettings: View {
     let chapter: String
     let content: String
     let currentOffset: Int?
-    let engines: [HttpTTS]
-    let offlineInstalled: Bool
-    let zhLLInstalled: Bool
-    let rate: Int
-    let followSystem: Bool
     let onClose: (Bool) -> Void
     @StateObject private var sample = ReaderSpeechController(preview: true)
     @State private var initial: ReaderCastProfile?
@@ -151,7 +145,7 @@ struct ReaderCastSettings: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     CastBookHeader(book: book, summary: summary, enabled: Binding(
-                        get: { cast.profile.enabled }, set: { cast.setEnabled($0, prefersOffline: zhLLInstalled) }
+                        get: { cast.profile.enabled }, set: { cast.setEnabled($0) }
                     ))
                     .padding(.top, 12).padding(.bottom, 6)
                     if cast.profile.enabled {
@@ -188,13 +182,12 @@ struct ReaderCastSettings: View {
             .alert("多人朗读", isPresented: $showHelp) {
                 Button("知道了", role: .cancel) {}
             } message: {
-                Text("角色和音色按书保存在本机。轻点角色换声或设置别名，点播放键试听。在「本章台词」中点说话人可改正归属。\n\n系统和离线声音在本机合成，使用在线声音会把对应台词发给所选服务。")
+                Text("角色和音色按书保存在本机。轻点角色换声或设置别名，点播放键试听。在「本章台词」中点说话人可改正归属。\n\n声音在本机合成，书籍正文留在设备上。")
             }
         }
         .tint(CastStyle.tint)
         .onAppear {
             if initial == nil { initial = cast.profile }
-            sample.configure(followsSystemRate: followSystem, speechRate: rate, readByPage: false)
         }
         .onDisappear {
             sample.stop()
@@ -237,7 +230,7 @@ struct ReaderCastSettings: View {
             }
             .pickerStyle(.segmented)
             .padding(.vertical, 12)
-            if let message = sample.errorMessage ?? sample.playbackNotice {
+            if let message = sample.errorMessage {
                 Text(message).foregroundStyle(CastStyle.muted).font(.footnote).padding(.bottom, 8)
             }
         }.background(CastStyle.paper)
@@ -256,8 +249,8 @@ struct ReaderCastSettings: View {
                 Spacer()
                 Button {
                     if sample.hasActivePlayback { sample.stop(); return }
-                    let pitches = [100, 115, 85]
-                    let parts = zip(lines, pitches).map { CastPart(line: $0, voice: .system("", $1), engines: []) }
+                    let voices: [ZhLLVoice] = [.bazong, .fushiyu, .bingjiao]
+                    let parts = zip(lines, voices).map { CastPart(line: $0, voice: $1) }
                     sample.speakCast(parts, from: 0, continues: false)
                 } label: {
                     Label(sample.hasActivePlayback ? "停止" : "试听",
@@ -286,7 +279,10 @@ struct ReaderCastSettings: View {
                 }
             }
             .background(ReadingTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-            Label("示例使用系统声音，不会修改本书设置。", systemImage: "iphone")
+            if let message = sample.errorMessage {
+                Text(message).font(.footnote).foregroundStyle(CastStyle.muted)
+            }
+            Label("示例不会修改本书设置。", systemImage: "info.circle")
                 .font(.footnote).foregroundStyle(CastStyle.muted)
         }.padding(.top, 16)
     }
@@ -308,38 +304,13 @@ struct ReaderCastSettings: View {
                     .background(ReadingTheme.surface, in: RoundedRectangle(cornerRadius: 16))
             }.padding(.bottom, 16)
         }
-        HStack {
-            Text("默认配音").font(.headline)
-            Spacer()
-            Menu {
-                ForEach(pools, id: \.self) { pool in
-                    Button { changePool(pool) } label: {
-                        Label(poolName(pool), systemImage: cast.profile.pool == pool ? "checkmark" : poolIcon(pool))
-                    }
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: poolIcon(cast.profile.pool))
-                    Text(poolName(cast.profile.pool))
-                    Image(systemName: "chevron.down").font(.caption2.bold())
-                }
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(CastStyle.tint)
-                .frame(minHeight: 42)
-            }
-            .accessibilityLabel("自动分配声音")
-        }
-        .padding(.horizontal, 3)
+        Text("旁白和其他对白").font(.headline).padding(.horizontal, 3).padding(.bottom, 10)
         VStack(spacing: 0) {
             roleRow(.narration)
             rowDivider
             roleRow(.dialogue)
         }
         .background(ReadingTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-        if cast.profile.pool == .edge {
-            Label("自动配音使用 Edge 在线语音，已指定的音色不变。", systemImage: "network")
-                .font(.footnote).foregroundStyle(CastStyle.muted).padding(.top, 8)
-        }
 
         HStack(spacing: 7) {
             Text("本书角色").font(.headline)
@@ -387,45 +358,18 @@ struct ReaderCastSettings: View {
 
     private var rowDivider: some View { Divider().padding(.leading, 68) }
 
-    private var pools: [CastPool] {
-        CastPool.allCases.filter { $0 != .offline || zhLLInstalled || cast.profile.pool == .offline }
-    }
-
-    private func poolName(_ pool: CastPool) -> String {
-        switch pool {
-        case .system: "系统声音"
-        case .edge: "Edge 在线"
-        case .offline: "离线多音色"
-        }
-    }
-
-    private func poolIcon(_ pool: CastPool) -> String {
-        switch pool {
-        case .system: "iphone"
-        case .edge: "network"
-        case .offline: "arrow.down.circle"
-        }
-    }
-
-    private func changePool(_ pool: CastPool) {
-        guard cast.profile.pool != pool else { return }
-        sample.stop()
-        cast.setPool(pool)
-    }
-
     private func roleRow(_ role: Role) -> some View {
         let voice = cast.profile.voice(for: role)
         return HStack(spacing: 4) {
             NavigationLink {
-                CastVoiceEditor(cast: cast, role: role, engines: engines, offlineInstalled: offlineInstalled, zhLLInstalled: zhLLInstalled,
-                                sample: sample, preview: { preview(role, voice: $0) }, refresh: { refresh += 1 })
+                CastVoiceEditor(cast: cast, role: role, sample: sample, preview: { preview(role, voice: $0) }, refresh: { refresh += 1 })
             } label: {
                 HStack(spacing: 12) {
                     CastAvatar(role: role, size: 41)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             Text(role.label).font(.body.weight(.semibold)).lineLimit(1).foregroundStyle(.primary)
-                            if cast.profile.manual[role] != nil {
+                            if cast.profile.choice(for: role) != nil {
                                 Image(systemName: "pin.fill").font(.caption2)
                                     .foregroundStyle(CastStyle.tint).accessibilityLabel("手动指定")
                             }
@@ -433,7 +377,7 @@ struct ReaderCastSettings: View {
                                 Text("\(count) 句").font(.caption).foregroundStyle(CastStyle.muted)
                             }
                         }
-                        Text(voice.label(engines: engines)).lineLimit(2)
+                        Text(voice.name).lineLimit(2)
                             .font(.subheadline).foregroundStyle(CastStyle.muted)
                     }
                     Spacer(minLength: 0)
@@ -494,18 +438,18 @@ struct ReaderCastSettings: View {
     }
 
 
-    private func preview(_ role: Role, voice: CastVoice, cue: DialogueScript.Cue? = nil) {
+    private func preview(_ role: Role, voice: ZhLLVoice, cue: DialogueScript.Cue? = nil) {
         let stop = sample.speaker == role.label && sample.hasActivePlayback && previewCue == cue?.id
         sample.stop()
         if stop { return }
         previewCue = cue?.id
         let lines: [DialogueScript.Line]
         if let cue, let script = cast.script {
-            lines = script.lines(in: cue.range, overrides: cast.overrides)
+            lines = script.lines(in: cue.range, overrides: cast.overrides, clauses: { _ in true })
         } else {
             lines = [.init(text: "天快亮了，我们沿着河岸，一起去看日出吧。", role: role, offset: 0)]
         }
-        sample.speakCast(lines.map { CastPart(line: $0, voice: voice, engines: engines) }, from: 0, continues: false)
+        sample.speakCast(lines.map { CastPart(line: $0, voice: voice) }, from: 0, continues: false)
     }
 
     @ViewBuilder private func review(_ script: DialogueScript) -> some View {
@@ -639,69 +583,22 @@ private struct CastVoiceEditor: View {
     typealias Role = DialogueScript.Role
     @ObservedObject var cast: ReaderCast
     let role: Role
-    let engines: [HttpTTS]
-    let offlineInstalled: Bool
-    let zhLLInstalled: Bool
     @ObservedObject var sample: ReaderSpeechController
-    let preview: (CastVoice) -> Void
+    let preview: (ZhLLVoice) -> Void
     let refresh: () -> Void
 
-    private enum Source: String {
-        case system = "系统", edge = "Edge", offline = "离线", http = "HTTP"
-        init(_ voice: CastVoice) {
-            switch voice {
-            case .system: self = .system
-            case .edge: self = .edge
-            case .offline, .zhLL: self = .offline
-            case .http: self = .http
-            }
-        }
-    }
-
     @Environment(\.dismiss) private var dismiss
-    @State private var source = Source.system
-    @State private var voices: [AVSpeechSynthesisVoice] = []
-    @State private var audition: CastVoice?
+    @State private var audition: ZhLLVoice?
     @State private var editingNames = false
     @State private var aliases = ""
     @State private var confirming = false
-    private var selection: CastVoice { cast.profile.voice(for: role) }
-    private var sources: [Source] {
-        var result: [Source] = [.system, .edge]
-        if offlineInstalled || zhLLInstalled { result.append(.offline) }
-        if !engines.isEmpty { result.append(.http) }
-        return result
-    }
+    private var selection: ZhLLVoice { cast.profile.voice(for: role) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 identity
-                Picker("音源", selection: $source) {
-                    ForEach(sources, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("cast.sources")
-                if source == .edge || source == .http {
-                    Label("试听会发送示例句，正式朗读时仅发送这个角色的台词。", systemImage: "network")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if source == .system, case let .system(id, pitch) = selection {
-                    Stepper(value: Binding(get: { pitch }, set: { select(.system(id, $0)) }), in: 70...135) {
-                        HStack {
-                            Image(systemName: "waveform").foregroundStyle(CastStyle.tint)
-                            Text("音调")
-                            Text("\(pitch)%").monospacedDigit().foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("cast.pitch")
-                    .padding(.horizontal, 4)
-                }
                 choices
-                if source == .http {
-                    Text("引擎可用 speakVoice 读取声音 ID，留空时使用默认声音。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
             }
             .padding(.horizontal, 18).padding(.vertical, 16)
             .frame(maxWidth: 640)
@@ -735,12 +632,7 @@ private struct CastVoiceEditor: View {
         .onAppear {
             sample.stop()
             sample.clearError()
-            showSelection()
-            voices = AVSpeechSynthesisVoice.speechVoices()
-                .filter { $0.language.hasPrefix("zh") }
-                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
-        .onChange(of: source) { _ in sample.stop() }
         .onDisappear { sample.stop() }
     }
 
@@ -750,7 +642,7 @@ private struct CastVoiceEditor: View {
                 CastAvatar(role: role, size: 48)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(role.label).font(.headline).lineLimit(2)
-                    Text(selection.label(engines: engines))
+                    Text(selection.name)
                         .font(.subheadline).lineLimit(2).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -764,13 +656,13 @@ private struct CastVoiceEditor: View {
                     }.accessibilityIdentifier("cast.aliases")
                 }
                 Spacer()
-                if cast.profile.manual[role] != nil {
-                    Button("恢复自动分配") { select(nil); showSelection() }
+                if cast.profile.choice(for: role) != nil {
+                    Button("恢复自动分配") { select(nil) }
                 } else {
                     Text("自动分配").foregroundStyle(.secondary)
                 }
             }.font(.subheadline)
-            if let issue = sample.errorMessage ?? sample.playbackNotice {
+            if let issue = sample.errorMessage {
                 Text(issue).font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -778,65 +670,22 @@ private struct CastVoiceEditor: View {
         .background(CastStyle.color(role).opacity(0.09), in: RoundedRectangle(cornerRadius: 16))
     }
 
-    @ViewBuilder private var choices: some View {
+    private var choices: some View {
         VStack(spacing: 2) {
-            switch source {
-            case .system:
-                row(.standard, "默认中文")
-                ForEach(voices, id: \.identifier) { voice in
-                    row(.system(voice.identifier, 100), voice.name, localeName(voice.language))
-                }
-            case .edge:
-                ForEach(EdgeSpeechVoice.allCases) { voice in
-                    row(.edge(voice.rawValue), voice.name)
-                }
-            case .offline:
-                if zhLLInstalled {
-                    ForEach(ZhLLVoice.allCases) { voice in
-                        row(.zhLL(voice.rawValue), voice.name, OfflineSpeechModel.zhLL.engineName)
-                    }
-                }
-                if offlineInstalled { row(.offline, OfflineSpeechSynthesizer.engineName) }
-            case .http:
-                ForEach(engines) { engine in
-                    if case .http(let id, let token) = selection, id == engine.id {
-                        row(selection, engine.name)
-                        TextField("声音 ID（可选）", text: Binding(get: { token }, set: { select(.http(id, $0)) }))
-                            .textInputAutocapitalization(.never).disableAutocorrection(true)
-                            .textFieldStyle(.roundedBorder).padding(.horizontal, 12).padding(.bottom, 10)
-                    } else {
-                        row(.http(engine.id, ""), engine.name)
-                    }
-                }
-            }
+            ForEach(ZhLLVoice.allCases) { row($0) }
         }
         .padding(6)
         .background(ReadingTheme.groupedCanvas, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private func localeName(_ locale: String) -> String {
-        switch locale {
-        case "zh-CN": return "普通话"
-        case "zh-TW": return "台湾国语"
-        case "zh-HK": return "粤语"
-        default: return Locale(identifier: "zh-Hans").localizedString(forIdentifier: locale) ?? "中文"
-        }
-    }
-
-    private func row(_ voice: CastVoice, _ title: String, _ subtitle: String? = nil) -> some View {
-        let checked: Bool
-        if case .system(let a, _) = voice, case .system(let b, _) = selection {
-            checked = a == b
-        } else { checked = voice == selection }
+    private func row(_ voice: ZhLLVoice) -> some View {
+        let checked = voice == selection
         return HStack(spacing: 0) {
             Button { if !checked { select(voice) } } label: {
                 HStack(spacing: 12) {
                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(checked ? CastStyle.tint : Color.secondary.opacity(0.5))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.body.weight(checked ? .semibold : .regular))
-                        if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
-                    }
+                    Text(voice.name).font(.body.weight(checked ? .semibold : .regular))
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: 48).padding(.vertical, 5).padding(.leading, 12)
@@ -844,12 +693,12 @@ private struct CastVoiceEditor: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(checked ? [.isSelected] : [])
-            playButton(checked ? selection : voice, titled: false)
+            playButton(voice, titled: false)
         }
         .background(checked ? CastStyle.tint.opacity(0.11) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
     }
 
-    private func playButton(_ voice: CastVoice, titled: Bool) -> some View {
+    private func playButton(_ voice: ZhLLVoice, titled: Bool) -> some View {
         let playing = sample.hasActivePlayback && audition == voice
         return Button {
             sample.stop()
@@ -868,15 +717,10 @@ private struct CastVoiceEditor: View {
             .frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(playing ? "停止试听" : titled ? "试听当前声音" : "试听\(voice.label(engines: engines))")
+        .accessibilityLabel(playing ? "停止试听" : titled ? "试听当前声音" : "试听\(voice.name)")
     }
 
-    private func showSelection() {
-        let current = Source(selection)
-        source = sources.contains(current) ? current : .system
-    }
-
-    private func select(_ voice: CastVoice?) {
+    private func select(_ voice: ZhLLVoice?) {
         sample.stop()
         sample.clearError()
         cast.assign(voice, to: role)

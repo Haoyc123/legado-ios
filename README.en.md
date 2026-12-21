@@ -77,7 +77,7 @@ Download the unsigned `.ipa` from the **Assets** section of [GitHub Releases](ht
 - **Legado Book Sources & Fast Search**: Import rules via JSON, files, URLs, QR codes, `legado://` links, or Legado share tokens (shibboleth). Supports concurrent multi-source search, result caching, source merging, batch testing, smart bookshelf filters, book notes, source switching on load failure, chapter comments, and custom login forms.
 - **Local TXT & EPUB 2/3**: Custom chapter rules for TXT. EPUB 2/3 renders original typography, CSS, images, tables, and covers via Readium — with one-tap switching to plain text mode for TTS.
 - **Reading, Highlights & Notes**: Traditional/Simplified Chinese conversion, custom local fonts, separate day/night background images, curl / cover / slide / scroll paging, volume-button, keyboard and Bluetooth gamepad paging, reading heatmap and timeline, plus adaptive layouts for iPad and dual-page reading. Long-press text to highlight in multiple colors, add notes, create cleanup rules directly, look up words, search in book, generate quote cards, and export bookmarks/notes as Markdown or JSON.
-- **Text-to-Speech & Audiobooks**: Built-in iOS voices, 14 Microsoft Edge Chinese voices, downloadable **MeloTTS** offline Chinese voice (~75 MB, works offline with background chapter continuation), custom HTTP TTS, and **multi-voice narration** that assigns distinct voices to the narrator and characters. Audio book sources play directly with playback speed, intro/outro skip, LRC lyrics, and lock-screen background auto-advance.
+- **Text-to-Speech & Audiobooks**: Downloadable **zh-ll** offline Chinese voices (5 speakers, ~122 MB, works offline with background chapter continuation) and **multi-voice narration** that assigns distinct voices to the narrator and characters. Audio book sources play directly with playback speed, intro/outro skip, LRC lyrics, and lock-screen background auto-advance.
 - **Comics, Manga, Offline Cache & RSS**: Vertical webtoon scroll, left-to-right, and right-to-left manga layouts, auto-paging, hardware paging, offline chapter downloads with per-image retry (see [Comic Reader docs](docs/COMIC_READER.md)), plus built-in RSS reading.
 - **Migration & Sync**: Import Android Legado backup ZIPs directly, back up and restore your full library (including local TXT/EPUB files), and sync book progress via **WebDAV**.
 
@@ -92,7 +92,7 @@ Raccoon Reader ships with no built-in book sources. Import your own Legado-compa
 Yes. Export a backup ZIP from Android Legado and import it under *Profile → Other Settings → Import Legado Backup*, or configure WebDAV to sync reading progress for books on your shelf.
 
 **Does offline TTS work in the background?**
-Yes. Both system voices and the downloadable MeloTTS offline model synthesize audio on-device and continue automatically to the next chapter in the background.
+Yes. The downloadable offline model synthesizes audio on-device and continues automatically to the next chapter in the background.
 
 ## Source & Copyright Notice
 

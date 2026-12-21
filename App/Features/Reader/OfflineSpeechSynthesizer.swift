@@ -34,58 +34,9 @@ enum ZhLLVoice: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct OfflineSpeechModel: Sendable {
-    let engineTag: String
-    let engineName: String
-    let shortName: String
-    let directoryName: String
-    let mirrors: [URL]
-    let files: [OfflineSpeechSynthesizer.ModelFile]
-    let modelFile: String
-    let usesDictionary: Bool
-
-    var downloadByteCount: Int64 { files.reduce(0) { $0 + $1.bytes } }
-
-    static let melo = Self(
-        engineTag: OfflineSpeechSynthesizer.engineTag,
-        engineName: OfflineSpeechSynthesizer.engineName,
-        shortName: "MeloTTS",
-        directoryName: "MeloTTS-a0d5c6a",
-        mirrors: OfflineSpeechSynthesizer.defaultMirrors,
-        files: OfflineSpeechSynthesizer.defaultFiles,
-        modelFile: "model.int8.onnx",
-        usesDictionary: true
-    )
-
-    static let zhLL = Self(
-        engineTag: "builtin:zh-ll",
-        engineName: "离线多音色语音（zh-ll）",
-        shortName: "zh-ll",
-        directoryName: "VITS-zh-ll-7ddf37b",
-        mirrors: [
-            URL(string: "https://hf-mirror.com/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/7ddf37bcacf05ed56afee360d96835be633a5265/")!,
-            URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/7ddf37bcacf05ed56afee360d96835be633a5265/")!
-        ],
-        files: [
-            .init(path: "model.onnx", bytes: 121_100_803, checksum: "6c349bdd73dc928234dd7bc86929748bba32cd5264d32d915bf7b7aa0595965b"),
-            .init(path: "lexicon.txt", bytes: 376_868, checksum: "b3a82f16b286c424953dea3686039e7ab465fa8e15d87ef8abd0ec69175beb21"),
-            .init(path: "tokens.txt", bytes: 331, checksum: "34b035b9aeb070df6188b022f29c00e0e142c7ade9f25611ced65db5e9cc8402"),
-            .init(path: "date.fst", bytes: 59_154, checksum: "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718"),
-            .init(path: "phone.fst", bytes: 88_630, checksum: "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7"),
-            .init(path: "number.fst", bytes: 64_482, checksum: "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd"),
-            .init(path: "new_heteronym.fst", bytes: 21_974, checksum: "ca14b2127e27baa571664e4bb791e143e7425f56a6bc29db08d74f97e6aa4e29")
-        ],
-        modelFile: "model.onnx",
-        // sherpa-onnx 2 segments with the lexicon, so the bundled jieba files are not needed.
-        usesDictionary: false
-    )
-}
-
 actor OfflineSpeechSynthesizer {
     static let shared = OfflineSpeechSynthesizer()
-    static let zhLL = OfflineSpeechSynthesizer(model: .zhLL)
-    static let engineTag = "builtin:melo"
-    static let engineName = "离线中文语音（MeloTTS）"
+    static let engineName = "离线中文语音（zh-ll）"
 
     enum InstallationState: Equatable, Sendable {
         case checking, unavailable, downloading(Int64), verifying, installed, failed(String)
@@ -100,31 +51,21 @@ actor OfflineSpeechSynthesizer {
     }
 
     static let defaultMirrors: [URL] = [
-        URL(string: "https://hf-mirror.com/csukuangfj/vits-melo-tts-zh_en/resolve/a0d5c6a264c0ef92d70d8661d8cc502d79627cd6/")!,
-        URL(string: "https://huggingface.co/csukuangfj/vits-melo-tts-zh_en/resolve/a0d5c6a264c0ef92d70d8661d8cc502d79627cd6/")!
+        URL(string: "https://hf-mirror.com/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/7ddf37bcacf05ed56afee360d96835be633a5265/")!,
+        URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-vits-zh-ll/resolve/7ddf37bcacf05ed56afee360d96835be633a5265/")!
     ]
     private static let rules = ["date.fst", "phone.fst", "number.fst", "new_heteronym.fst"]
     static let defaultFiles: [ModelFile] = [
-        .init(path: "model.int8.onnx", bytes: 53_517_430, checksum: "f085f5079e05f039b800aeb542f5253c26a303211b0c6465d0d9387977855a63"),
-        .init(path: "LICENSE", bytes: 1_053, checksum: "88a50e5a02bbc2a5c2f084dc19da751aa97b1690f5fda76cd8005c8634d1ca70"),
-        .init(path: "tokens.txt", bytes: 655, checksum: "d18664a7e12bd7ea1022ddaf951e534e136815016c5a809d6b64156bffb4369d"),
-        .init(path: "lexicon.txt", bytes: 6_837_671, checksum: "7236884b02435ac5d10cf69b4be40a61b45aa676b5300f0e412f185748fee528"),
+        .init(path: "model.onnx", bytes: 121_100_803, checksum: "6c349bdd73dc928234dd7bc86929748bba32cd5264d32d915bf7b7aa0595965b"),
+        .init(path: "lexicon.txt", bytes: 376_868, checksum: "b3a82f16b286c424953dea3686039e7ab465fa8e15d87ef8abd0ec69175beb21"),
+        .init(path: "tokens.txt", bytes: 331, checksum: "34b035b9aeb070df6188b022f29c00e0e142c7ade9f25611ced65db5e9cc8402"),
         .init(path: "date.fst", bytes: 59_154, checksum: "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718"),
         .init(path: "phone.fst", bytes: 88_630, checksum: "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7"),
         .init(path: "number.fst", bytes: 64_482, checksum: "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd"),
-        .init(path: "new_heteronym.fst", bytes: 21_974, checksum: "ca14b2127e27baa571664e4bb791e143e7425f56a6bc29db08d74f97e6aa4e29"),
-        .init(path: "dict/hmm_model.utf8", bytes: 519_739, checksum: "f17790586ac86dd048c8adffed052c4bd2b28ed0682972c1275e59040c0589a7"),
-        .init(path: "dict/idf.utf8", bytes: 5_998_717, checksum: "dbd1e03d72b2263cc8d84a4304ed77677eed9e7deaf43a1a5133bbba9733b535"),
-        .init(path: "dict/jieba.dict.utf8", bytes: 5_071_204, checksum: "3043b77068e09c9904f27cad82f12b6ebe9dbdb5aeff3b25e45ab7f9c1122b55"),
-        .init(path: "dict/stop_words.utf8", bytes: 8_974, checksum: "b788b8a939d2e2fe079abd579ea98f12f9fb84370bfd0dddd81bb9381f7ab42c"),
-        .init(path: "dict/user.dict.utf8", bytes: 49, checksum: "495bbf49270408a1234690e1e6a97328f30a482a7a72aa769e8a12e8714b0c62"),
-        .init(path: "dict/pos_dict/char_state_tab.utf8", bytes: 327_139, checksum: "28b7be1dd7369766a51445af4d42e9a2ba4bf374c13be5bc1ca7721e27271dbb"),
-        .init(path: "dict/pos_dict/prob_emit.utf8", bytes: 1_687_686, checksum: "c33c4cb7edf3b3a5947df7209b6e9f267eae1f21335d9e2bd2521ea07105457a"),
-        .init(path: "dict/pos_dict/prob_start.utf8", bytes: 4_347, checksum: "13623ea0e9300bdb597cb2da28770b7b385d6c0098d66e516083fb01b6bd5d96"),
-        .init(path: "dict/pos_dict/prob_trans.utf8", bytes: 124_159, checksum: "f22363e2307408293d180c6f9f6b5cb75879d52f722f7764fa2d3d0ae2400236")
+        .init(path: "new_heteronym.fst", bytes: 21_974, checksum: "ca14b2127e27baa571664e4bb791e143e7425f56a6bc29db08d74f97e6aa4e29")
     ]
+    private static let directoryName = "VITS-zh-ll-7ddf37b"
 
-    let model: OfflineSpeechModel
     private let directory: URL
     private let mirrors: [URL]
     private let files: [ModelFile]
@@ -135,19 +76,19 @@ actor OfflineSpeechSynthesizer {
     private var synthesizer: Model?
 
     init(
-        model: OfflineSpeechModel = .melo,
         directory: URL? = nil,
-        mirrors: [URL] = [],
-        files: [ModelFile]? = nil,
+        mirrors: [URL] = OfflineSpeechSynthesizer.defaultMirrors,
+        files: [ModelFile] = OfflineSpeechSynthesizer.defaultFiles,
         sessionConfiguration: URLSessionConfiguration? = nil
     ) {
-        self.model = model
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(model.directoryName, isDirectory: true)
-        self.mirrors = mirrors.isEmpty ? model.mirrors : mirrors
-        self.files = files ?? model.files
+            .appendingPathComponent(Self.directoryName, isDirectory: true)
+        self.mirrors = mirrors
+        self.files = files
         self.sessionConfiguration = sessionConfiguration
     }
+
+    static var downloadByteCount: Int64 { defaultFiles.reduce(0) { $0 + $1.bytes } }
 
     var isInstalled: Bool {
         files.allSatisfy { file in
@@ -501,59 +442,44 @@ actor OfflineSpeechSynthesizer {
     }
 
     /// Reads clause by clause, resting after each one as `pacing` says. `trailing`
-    /// replaces the last rest when the caller knows what follows. A clause the
-    /// model cannot pronounce stays silent unless `requiresSpeech` is set.
-    /// `pacing` sets the speed too; without it the general reading rate applies.
-    func audio(
-        text: String,
-        rate: Int,
-        followsSystemRate: Bool,
-        voice: ZhLLVoice? = nil,
-        pacing: SpeechPacing? = nil,
-        trailing: TimeInterval? = nil,
-        requiresSpeech: Bool = false
-    ) throws -> Data {
+    /// replaces the last rest when the caller knows what follows. Words the model
+    /// cannot pronounce, such as English or a lone “嗯”, are skipped.
+    func audio(text: String, voice: ZhLLVoice, pacing: SpeechPacing, trailing: TimeInterval? = nil) throws -> Data {
         try Task.checkCancellation()
         guard isInstalled else {
             if installationState.isInstalled { updateInstallationState(.unavailable) }
             throw Failure.needsDownload
         }
         let engine = try synthesisEngine()
-        let speed: Float = pacing.map { Float($0.speed) }
-            ?? (followsSystemRate ? 1 : min(max(Float(rate + 5) / 10, 0.5), 2.5))
-        let pacing = pacing ?? .uniform
+        let speed = Float(pacing.speed)
         func silence(_ seconds: TimeInterval) -> Data {
             Data(count: Int(max(seconds, 0) * Double(engine.sampleRate)) * MemoryLayout<Int16>.size)
         }
         var pcm = Data()
-        var isAudible = false
         let clauses = SpeechClauses.split(text)
         for (index, clause) in clauses.enumerated() {
-            try Task.checkCancellation()
             let line = Self.pronounceable(clause)
             // A lone character needs more time than the model gives it.
-            let isBrief = voice != nil && line.speech.count == 1
+            let isBrief = line.speech.count == 1
             let phrases = isBrief ? [line.speech + "……"] : pacing.comma > 0 ? SpeechClauses.phrases(line.text) : [line.text]
             for (position, phrase) in phrases.enumerated() {
                 try Task.checkCancellation()
                 let speech = engine.pcm(
-                    text: phrase,
-                    speaker: Int32(voice?.rawValue ?? 0),
-                    speed: isBrief ? speed * 0.8 : speed,
-                    gain: voice?.gain ?? 1
+                    text: phrase, speaker: Int32(voice.rawValue),
+                    speed: isBrief ? speed * 0.8 : speed, gain: voice.gain
                 )
-                if !speech.isEmpty { isAudible = true }
                 pcm.append(speech)
-                if position < phrases.count - 1 { pcm.append(silence(pacing.comma)) }
+                if position < phrases.count - 1, !speech.isEmpty { pcm.append(silence(pacing.comma)) }
             }
-            let next = clauses.indices.contains(index + 1) ? clauses[index + 1] : nil
-            pcm.append(silence(next == nil ? trailing ?? pacing.pause(after: clause, before: nil) : pacing.pause(after: clause, before: next)))
+            if index + 1 < clauses.count { pcm.append(silence(pacing.pause(after: clause, before: clauses[index + 1]))) }
         }
-        guard !pcm.isEmpty, isAudible || !requiresSpeech else { throw Failure.emptyAudio }
+        pcm.append(silence(trailing ?? pacing.pause(after: clauses.last ?? "", before: nil)))
+        // A player needs something to finish, even for a line of bare marks.
+        if pcm.isEmpty { pcm = silence(0.05) }
         return Self.wave(pcm, sampleRate: engine.sampleRate)
     }
 
-    /// Both models drop quotation marks, colons and semicolons without pausing.
+    /// The model drops quotation marks, colons and semicolons without pausing.
     static func pronounceable(_ clause: String) -> (text: String, speech: String) {
         let characters = Array(clause)
         var text = ""
@@ -574,7 +500,7 @@ actor OfflineSpeechSynthesizer {
 
     private func synthesisEngine() throws -> Model {
         if let synthesizer { return synthesizer }
-        let engine = try Model(directory: directory, model: model, rules: Self.rules)
+        let engine = try Model(directory: directory, rules: Self.rules)
         synthesizer = engine
         return engine
     }
@@ -583,7 +509,7 @@ actor OfflineSpeechSynthesizer {
         let handle: OpaquePointer
         let sampleRate: UInt32
 
-        init(directory: URL, model: OfflineSpeechModel, rules: [String]) throws {
+        init(directory: URL, rules: [String]) throws {
             var strings: [UnsafeMutablePointer<CChar>] = []
             defer { strings.forEach { free($0) } }
             func cString(_ string: String) -> UnsafePointer<CChar>? {
@@ -595,10 +521,9 @@ actor OfflineSpeechSynthesizer {
                 directory.appendingPathComponent(relativePath).path
             }
             var config = SherpaOnnxOfflineTtsConfig()
-            config.model.vits.model = cString(path(model.modelFile))
+            config.model.vits.model = cString(path("model.onnx"))
             config.model.vits.lexicon = cString(path("lexicon.txt"))
             config.model.vits.tokens = cString(path("tokens.txt"))
-            if model.usesDictionary { config.model.vits.dict_dir = cString(path("dict")) }
             config.model.vits.noise_scale = 0.667
             config.model.vits.noise_scale_w = 0.8
             config.model.vits.length_scale = 1
@@ -663,7 +588,7 @@ actor OfflineSpeechSynthesizer {
     }
 
     enum Failure: LocalizedError {
-        case needsDownload, initialization, emptyAudio
+        case needsDownload, initialization
         case download(String, detail: String?)
         case checksum(String)
 
@@ -671,7 +596,6 @@ actor OfflineSpeechSynthesizer {
             switch self {
             case .needsDownload: "请先在朗读设置中下载离线中文语音。"
             case .initialization: "离线中文语音初始化失败。"
-            case .emptyAudio: "离线中文语音未生成音频。"
             case .download(let file, let detail):
                 if let detail, !detail.isEmpty {
                     "下载离线语音失败（\(file)：\(detail)），请检查网络后重试。"

@@ -50,10 +50,6 @@ struct SpeechClausesTests {
         #expect(pacing.pause(after: "第三章 渡口", before: "雨停了。", startsParagraph: true) == 0.9)
         #expect(pacing.pause(after: "天亮了。", before: nil) == 0.6)
         #expect(pacing.pause(after: "他慢慢地", before: nil) == 0.25)
-        for (clause, next) in [("天亮了。", "走吧。"), ("她问：", "“谁？”"), ("他走了，", "没回头。")] {
-            #expect(SpeechPacing.uniform.pause(after: clause, before: next, changesSpeaker: true, startsParagraph: true) == 0.3)
-            #expect(SpeechPacing.uniform.pause(after: clause, before: next) == 0.3)
-        }
     }
 
     @Test func phrasesEndAtCommasWithoutLeavingALoneCharacter() {
