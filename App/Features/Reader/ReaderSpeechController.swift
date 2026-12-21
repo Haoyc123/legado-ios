@@ -111,12 +111,23 @@ private final class IncrementalAudioResourceLoader: NSObject, AVAssetResourceLoa
 final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency AVSpeechSynthesizerDelegate, @preconcurrency AVAudioPlayerDelegate {
     enum SynthesisEngine {
         case offline
+        case zhLL(ZhLLVoice)
         case edge(EdgeSpeechVoice)
 
         var name: String {
             switch self {
             case .offline: OfflineSpeechSynthesizer.engineName
+            case .zhLL: OfflineSpeechModel.zhLL.engineName
             case .edge: EdgeSpeechSynthesizer.engineName
+            }
+        }
+
+        /// Clips prepared in advance. A long sentence takes the device a few
+        /// seconds, which a one-word line before it would not cover.
+        var lookahead: Int {
+            switch self {
+            case .offline, .zhLL: 3
+            case .edge: 1
             }
         }
 
@@ -124,6 +135,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
             switch self {
             case .offline:
                 try await OfflineSpeechSynthesizer.shared.audio(text: text, rate: rate, followsSystemRate: followsSystemRate)
+            case .zhLL(let voice):
+                try await OfflineSpeechSynthesizer.zhLL.audio(text: text, rate: rate, followsSystemRate: followsSystemRate, voice: voice)
             case .edge(let voice):
                 try await EdgeSpeechSynthesizer.shared.audio(text: text, voice: voice, rate: rate, followsSystemRate: followsSystemRate)
             }
@@ -145,7 +158,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     private let now: () -> Date
     private var castParts: [CastPart] = []
     private var castIndex = 0
-    private var castPrefetch: (index: Int, task: Task<PreparedVoice, Error>)?
+    private var castPrefetch: [Int: Task<PreparedVoice, Error>] = [:]
     private var castRequest: Task<Void, Never>?
     private var recovery = SpeechRecovery()
     private var stallWatch: Task<Void, Never>?
@@ -164,7 +177,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     private var httpSegmentIndex = 0
     private var httpEngine: HttpTTS?
     private var synthesisTask: Task<Void, Never>?
-    private var synthesisPrefetch: (index: Int, task: Task<Data, Error>)?
+    private var synthesisPrefetch: [Int: Task<Data, Error>] = [:]
     private var synthesisSegments: [String] = []
     private var synthesisSegmentIndex = 0
     private var synthesisEngine: SynthesisEngine?
@@ -212,7 +225,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         stallWatch?.cancel()
         httpLookahead?.task.cancel()
         castRequest?.cancel()
-        castPrefetch?.task.cancel()
+        castPrefetch.values.forEach { $0.cancel() }
+        synthesisPrefetch.values.forEach { $0.cancel() }
         httpTask?.cancel()
         httpPrefetchTasks.forEach { $0.cancel() }
         notificationTokens.forEach(NotificationCenter.default.removeObserver)
@@ -475,8 +489,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         }
         castRequest?.cancel()
         castRequest = nil
-        castPrefetch?.task.cancel()
-        castPrefetch = nil
+        castPrefetch.values.forEach { $0.cancel() }
+        castPrefetch = [:]
         castPosition = nil
         speaker = nil
         castParts = []
@@ -491,8 +505,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         httpEngine = nil
         synthesisTask?.cancel()
         synthesisTask = nil
-        synthesisPrefetch?.task.cancel()
-        synthesisPrefetch = nil
+        synthesisPrefetch.values.forEach { $0.cancel() }
+        synthesisPrefetch = [:]
         synthesisSegments = []
         synthesisSegmentIndex = 0
         synthesisEngine = nil
@@ -930,9 +944,11 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         isPaused = false
         currentSegmentIndex = index
 
-        let prepared = synthesisPrefetch?.index == index ? synthesisPrefetch?.task : nil
-        if prepared == nil { synthesisPrefetch?.task.cancel() }
-        synthesisPrefetch = nil
+        let prepared = synthesisPrefetch.removeValue(forKey: index)
+        let upcoming = index + 1..<index + 1 + synthesisEngine.lookahead
+        for stale in synthesisPrefetch.keys.filter({ !upcoming.contains($0) }) {
+            synthesisPrefetch.removeValue(forKey: stale)?.cancel()
+        }
 
         synthesisTask?.cancel()
         synthesisTask = Task { [weak self] in
@@ -954,12 +970,11 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
                 self.isPaused = false
                 self.updateNowPlaying()
                 if !self.isSpeaking { throw CocoaError(.fileReadCorruptFile) }
-                let next = index + 1
-                if self.synthesisSegments.indices.contains(next) {
+                for next in upcoming where self.synthesisSegments.indices.contains(next) && self.synthesisPrefetch[next] == nil {
                     let nextText = self.synthesisSegments[next]
-                    self.synthesisPrefetch = (next, Task(priority: .utility) {
+                    self.synthesisPrefetch[next] = Task(priority: .utility) {
                         try await synthesisEngine.audio(text: nextText, rate: rate, followsSystemRate: followSystem)
-                    })
+                    }
                 }
             } catch is CancellationError {
                 return
@@ -1263,7 +1278,14 @@ extension ReaderSpeechController {
         case .system: return nil
         case .offline:
             return Task {
-                try await OfflineSpeechSynthesizer.shared.audio(text: part.line.text, rate: rate, followsSystemRate: follows)
+                try await OfflineSpeechSynthesizer.shared.audio(text: part.line.text, rate: rate, followsSystemRate: follows, requiresSpeech: true)
+            }
+        case let .zhLL(id):
+            guard let voice = ZhLLVoice(rawValue: id) else { return nil }
+            return Task {
+                try await OfflineSpeechSynthesizer.zhLL.audio(
+                    text: part.line.text, rate: rate, followsSystemRate: follows, voice: voice, requiresSpeech: true
+                )
             }
         case let .edge(raw):
             guard let voice = EdgeSpeechVoice(rawValue: raw) else { return nil }
@@ -1278,8 +1300,9 @@ extension ReaderSpeechController {
         }
     }
 
-    /// Prepares just the next clip while this one is playing. Reusing the
-    /// prepared player avoids reopening a decoder at each change of speaker.
+    /// Prepares the next clip while this one is playing, or the next three when
+    /// they are synthesized on the device. Reusing the prepared player avoids
+    /// reopening a decoder at each change of speaker.
     @MainActor private final class PreparedVoice {
         let player: AVAudioPlayer
 
@@ -1301,19 +1324,23 @@ extension ReaderSpeechController {
     }
 
     private func prepareFollowingPart() {
-        let next = castIndex + 1
-        guard castParts.indices.contains(next), castPrefetch?.index != next else { return }
-        castPrefetch?.task.cancel()
-        castPrefetch = nil
-        if let task = prepareVoice(castParts[next]) { castPrefetch = (next, task) }
+        for next in castIndex + 1...castIndex + Self.castLookahead {
+            guard castParts.indices.contains(next) else { return }
+            guard next == castIndex + 1 || castParts[next].voice.isOffline else { return }
+            if castPrefetch[next] == nil { castPrefetch[next] = prepareVoice(castParts[next]) }
+        }
     }
+
+    private static let castLookahead = 3
 
     private func playCastPart() {
         guard castParts.indices.contains(castIndex) else { stop(); return }
         let part = castParts[castIndex]
-        let prepared = castPrefetch?.index == castIndex ? castPrefetch?.task : nil
-        if prepared == nil { castPrefetch?.task.cancel() }
-        castPrefetch = nil
+        let prepared = castPrefetch.removeValue(forKey: castIndex)
+        for stale in castPrefetch.keys where stale < castIndex || stale > castIndex + Self.castLookahead {
+            castPrefetch[stale]?.cancel()
+            castPrefetch[stale] = nil
+        }
         interruptionCoordinator.didStartPlaying()
         isSpeaking = true
         isPaused = false

@@ -243,7 +243,7 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertTrue(restored.overrides.isEmpty)
         await restored.prepare(content: chapter + "。", chapter: "1")
         XCTAssertTrue(restored.overrides.isEmpty)
-        restored.setOnline(true)
+        restored.setPool(.edge)
         XCTAssertEqual(restored.profile.voice(for: .named("林秋")), .http(17, "Lin"))
         restored.open(Book(bookUrl: "https://book.test/2", name: "山河", origin: "https://book.test"))
         XCTAssertFalse(restored.profile.enabled)
@@ -264,6 +264,85 @@ final class ReaderSpeechControllerTests: XCTestCase {
         profile.manual[.named("周晨")] = female
         profile.allocate(names: ["周晨"], pool: voices)
         XCTAssertEqual(profile.voice(for: .named("周晨")), female)
+    }
+
+    func testOfflineCastKeepsNarratorOutOfDialogueAndHonorsManualChoice() async throws {
+        let suite = "zhll-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let book = Book(bookUrl: "https://book.test/zhll", name: "渡口", origin: "https://book.test")
+        let text = "雨停了。天亮了。\n林公子笑道：“走吧。别回头！”\n苏姑娘说道：“我不走。”\n“谁？”"
+        let cast = ReaderCast(defaults: defaults)
+        cast.open(book)
+        cast.setEnabled(true, prefersOffline: true)
+        XCTAssertEqual(cast.profile.pool, .offline)
+        await cast.prepare(content: text, chapter: "1")
+        let narrator = CastVoice.zhLL(ZhLLVoice.narrator.rawValue)
+        XCTAssertEqual(cast.profile.voice(for: .narration), narrator)
+        let parts = cast.parts(range: nil, engines: [])
+        XCTAssertEqual(parts.map(\.line.text), ["雨停了。", "天亮了。", "林公子笑道：", "“走吧。", "别回头！”", "苏姑娘说道：", "“我不走。”", "“谁？”"])
+        for part in parts { XCTAssertEqual(part.voice == narrator, part.line.role == .narration) }
+        XCTAssertEqual(cast.profile.voice(for: .named("林公子")).cueHint, "他")
+        XCTAssertEqual(cast.profile.voice(for: .named("苏姑娘")).cueHint, "她")
+
+        cast.assign(.zhLL(ZhLLVoice.gunian.rawValue), to: .narration)
+        let restored = ReaderCast(defaults: defaults)
+        restored.open(book)
+        XCTAssertEqual(restored.profile, cast.profile)
+        XCTAssertEqual(restored.profile.voice(for: .narration), .zhLL(1))
+        restored.setPool(.system)
+        restored.setEnabled(true, prefersOffline: true)
+        XCTAssertEqual(restored.profile.pool, .system)
+    }
+
+    func testCastProfileFromEarlierVersionStillLoads() throws {
+        let old = #"{"enabled":true,"onlineVoices":true,"manual":[],"automatic":[],"characters":["林秋"],"aliases":{},"corrections":{},"editedChapters":[]}"#
+        let profile = try JSONDecoder().decode(ReaderCastProfile.self, from: Data(old.utf8))
+        XCTAssertEqual(profile.pool, .edge)
+        XCTAssertEqual(profile.characters, ["林秋"])
+    }
+
+    func testOfflineTextKeepsPausesForMarksTheModelsIgnore() {
+        XCTAssertEqual(OfflineSpeechSynthesizer.pronounceable("他说：“好；行、走吧。”").text, "他说，好，行，走吧。")
+        XCTAssertEqual(OfflineSpeechSynthesizer.pronounceable("——是你！").text, "是你！")
+        XCTAssertEqual(OfflineSpeechSynthesizer.pronounceable("现在是10：30。").text, "现在是10:30。")
+        XCTAssertEqual(OfflineSpeechSynthesizer.pronounceable("“是。”").speech, "是")
+    }
+
+    /// Set TEST_RUNNER_LEGADO_ZHLL_MODEL to a directory holding the model files.
+    /// TEST_RUNNER_LEGADO_ZHLL_OUTPUT additionally saves the reading as a WAV file.
+    func testZhLLReadsACastWithPausesBetweenClauses() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["LEGADO_ZHLL_MODEL"] else {
+            throw XCTSkip("Set TEST_RUNNER_LEGADO_ZHLL_MODEL to run")
+        }
+        let synthesizer = OfflineSpeechSynthesizer(model: .zhLL, directory: URL(fileURLWithPath: path))
+        let suite = "zhll-audio-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let text = try environment["LEGADO_ZHLL_TEXT"].map { try String(contentsOfFile: $0, encoding: .utf8) }
+            ?? "雨停了。\n林公子笑道：“走吧。别回头！”\n苏姑娘说道：“我不走。”"
+        let cast = ReaderCast(defaults: defaults)
+        cast.open(Book(bookUrl: "https://book.test/audio", name: "渡口", origin: "https://book.test"))
+        cast.setEnabled(true, prefersOffline: true)
+        await cast.prepare(content: text, chapter: "1")
+        var pcm = Data()
+        for part in cast.parts(range: nil, engines: []) {
+            guard case .zhLL(let id) = part.voice else { return XCTFail("Expected an offline voice") }
+            let started = Date()
+            let clip = try await synthesizer.audio(text: part.line.text, rate: 5, followsSystemRate: true, voice: ZhLLVoice(rawValue: id), requiresSpeech: true)
+            let samples = clip.dropFirst(44)
+            let seconds = Double(samples.count) / 32_000
+            print("ZHLL \(part.line.role.label) \(ZhLLVoice(rawValue: id)!) \(part.line.text) audio=\(seconds) synth=\(Date().timeIntervalSince(started))")
+            XCTAssertGreaterThan(seconds, SpeechClauses.pause + 0.1)
+            XCTAssertTrue(samples.suffix(Int(SpeechClauses.pause * 32_000)).allSatisfy { $0 == 0 })
+            pcm.append(samples)
+        }
+        if let output = environment["LEGADO_ZHLL_OUTPUT"] { try pcm.write(to: URL(fileURLWithPath: output)) }
+        do {
+            _ = try await synthesizer.audio(text: "Hello", rate: 5, followsSystemRate: true, voice: .bazong, requiresSpeech: true)
+            XCTFail("English is not pronounceable")
+        } catch OfflineSpeechSynthesizer.Failure.emptyAudio {}
     }
 
     func testCastVoiceReuseAndCorrectionLimit() {

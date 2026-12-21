@@ -110,6 +110,7 @@ struct ReaderCastSettings: View {
     let currentOffset: Int?
     let engines: [HttpTTS]
     let offlineInstalled: Bool
+    let zhLLInstalled: Bool
     let rate: Int
     let followSystem: Bool
     let onClose: (Bool) -> Void
@@ -150,7 +151,7 @@ struct ReaderCastSettings: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     CastBookHeader(book: book, summary: summary, enabled: Binding(
-                        get: { cast.profile.enabled }, set: { cast.setEnabled($0) }
+                        get: { cast.profile.enabled }, set: { cast.setEnabled($0, prefersOffline: zhLLInstalled) }
                     ))
                     .padding(.top, 12).padding(.bottom, 6)
                     if cast.profile.enabled {
@@ -311,16 +312,15 @@ struct ReaderCastSettings: View {
             Text("默认配音").font(.headline)
             Spacer()
             Menu {
-                Button { changePool(false) } label: {
-                    Label("系统声音", systemImage: cast.profile.onlineVoices ? "iphone" : "checkmark")
-                }
-                Button { changePool(true) } label: {
-                    Label("Edge 在线", systemImage: cast.profile.onlineVoices ? "checkmark" : "network")
+                ForEach(pools, id: \.self) { pool in
+                    Button { changePool(pool) } label: {
+                        Label(poolName(pool), systemImage: cast.profile.pool == pool ? "checkmark" : poolIcon(pool))
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: cast.profile.onlineVoices ? "network" : "iphone")
-                    Text(cast.profile.onlineVoices ? "Edge 在线" : "系统声音")
+                    Image(systemName: poolIcon(cast.profile.pool))
+                    Text(poolName(cast.profile.pool))
                     Image(systemName: "chevron.down").font(.caption2.bold())
                 }
                 .font(.subheadline.weight(.medium))
@@ -336,7 +336,7 @@ struct ReaderCastSettings: View {
             roleRow(.dialogue)
         }
         .background(ReadingTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-        if cast.profile.onlineVoices {
+        if cast.profile.pool == .edge {
             Label("自动配音使用 Edge 在线语音，已指定的音色不变。", systemImage: "network")
                 .font(.footnote).foregroundStyle(CastStyle.muted).padding(.top, 8)
         }
@@ -387,17 +387,37 @@ struct ReaderCastSettings: View {
 
     private var rowDivider: some View { Divider().padding(.leading, 68) }
 
-    private func changePool(_ online: Bool) {
-        guard cast.profile.onlineVoices != online else { return }
+    private var pools: [CastPool] {
+        CastPool.allCases.filter { $0 != .offline || zhLLInstalled || cast.profile.pool == .offline }
+    }
+
+    private func poolName(_ pool: CastPool) -> String {
+        switch pool {
+        case .system: "系统声音"
+        case .edge: "Edge 在线"
+        case .offline: "离线多音色"
+        }
+    }
+
+    private func poolIcon(_ pool: CastPool) -> String {
+        switch pool {
+        case .system: "iphone"
+        case .edge: "network"
+        case .offline: "arrow.down.circle"
+        }
+    }
+
+    private func changePool(_ pool: CastPool) {
+        guard cast.profile.pool != pool else { return }
         sample.stop()
-        cast.setOnline(online)
+        cast.setPool(pool)
     }
 
     private func roleRow(_ role: Role) -> some View {
         let voice = cast.profile.voice(for: role)
         return HStack(spacing: 4) {
             NavigationLink {
-                CastVoiceEditor(cast: cast, role: role, engines: engines, offlineInstalled: offlineInstalled,
+                CastVoiceEditor(cast: cast, role: role, engines: engines, offlineInstalled: offlineInstalled, zhLLInstalled: zhLLInstalled,
                                 sample: sample, preview: { preview(role, voice: $0) }, refresh: { refresh += 1 })
             } label: {
                 HStack(spacing: 12) {
@@ -621,6 +641,7 @@ private struct CastVoiceEditor: View {
     let role: Role
     let engines: [HttpTTS]
     let offlineInstalled: Bool
+    let zhLLInstalled: Bool
     @ObservedObject var sample: ReaderSpeechController
     let preview: (CastVoice) -> Void
     let refresh: () -> Void
@@ -631,7 +652,7 @@ private struct CastVoiceEditor: View {
             switch voice {
             case .system: self = .system
             case .edge: self = .edge
-            case .offline: self = .offline
+            case .offline, .zhLL: self = .offline
             case .http: self = .http
             }
         }
@@ -647,7 +668,7 @@ private struct CastVoiceEditor: View {
     private var selection: CastVoice { cast.profile.voice(for: role) }
     private var sources: [Source] {
         var result: [Source] = [.system, .edge]
-        if offlineInstalled { result.append(.offline) }
+        if offlineInstalled || zhLLInstalled { result.append(.offline) }
         if !engines.isEmpty { result.append(.http) }
         return result
     }
@@ -770,7 +791,12 @@ private struct CastVoiceEditor: View {
                     row(.edge(voice.rawValue), voice.name)
                 }
             case .offline:
-                row(.offline, OfflineSpeechSynthesizer.engineName)
+                if zhLLInstalled {
+                    ForEach(ZhLLVoice.allCases) { voice in
+                        row(.zhLL(voice.rawValue), voice.name, OfflineSpeechModel.zhLL.engineName)
+                    }
+                }
+                if offlineInstalled { row(.offline, OfflineSpeechSynthesizer.engineName) }
             case .http:
                 ForEach(engines) { engine in
                     if case .http(let id, let token) = selection, id == engine.id {

@@ -114,6 +114,7 @@ struct ReaderView: View {
     @State private var httpTTSEngines: [HttpTTS] = []
     @State private var hasLoadedSpeechEngines = false
     @State private var offlineInstallation = OfflineSpeechSynthesizer.InstallationState.checking
+    @State private var zhLLInstallation = OfflineSpeechSynthesizer.InstallationState.checking
     @State private var startsSpeechFromEPUB = false
     @State private var speechChapterLoad: (generation: Int, task: Task<Void, Never>)?
     @State private var pendingEPUBProgression: Double?
@@ -168,6 +169,7 @@ struct ReaderView: View {
     @AppStorage("ttsSpeechRate") private var ttsSpeechRate = 5
     @AppStorage("appTtsEngine") private var appTTSEngine = ""
     @AppStorage("edgeTtsVoice") private var edgeSpeechVoice = EdgeSpeechVoice.xiaoxiao
+    @AppStorage("zhLLTtsVoice") private var zhLLVoice = ZhLLVoice.narrator
     @AppStorage("systemTtsVoice") private var systemTTSVoice = ""
     @AppStorage("readAloudByPage") private var readAloudByPage = false
     @AppStorage("streamReadAloudAudio") private var streamReadAloudAudio = true
@@ -433,7 +435,7 @@ struct ReaderView: View {
             ReaderCastSettings(
                 cast: cast, book: model.book.name, chapter: castChapter, content: model.content,
                 currentOffset: castEdit?.offset,
-                engines: httpTTSEngines, offlineInstalled: offlineInstallation.isInstalled,
+                engines: httpTTSEngines, offlineInstalled: offlineInstallation.isInstalled, zhLLInstalled: zhLLInstallation.isInstalled,
                 rate: ttsSpeechRate, followSystem: ttsFollowSystem, onClose: { closeCastSettings(changed: $0) }
             )
         case .clickActions: clickActionSettings
@@ -637,6 +639,11 @@ struct ReaderView: View {
         .task {
             for await state in await OfflineSpeechSynthesizer.shared.installationUpdates() {
                 offlineInstallation = state
+            }
+        }
+        .task {
+            for await state in await OfflineSpeechSynthesizer.zhLL.installationUpdates() {
+                zhLLInstallation = state
             }
         }
         .task(id: imageFile) { await palette.loadBackground(imageFile) }
@@ -3548,6 +3555,9 @@ struct ReaderView: View {
                         if offlineInstallation.isInstalled {
                             Text(OfflineSpeechSynthesizer.engineName).tag(OfflineSpeechSynthesizer.engineTag)
                         }
+                        if zhLLInstallation.isInstalled {
+                            Text(OfflineSpeechModel.zhLL.engineName).tag(OfflineSpeechModel.zhLL.engineTag)
+                        }
                         ForEach(httpTTSEngines) { engine in
                             Text(engine.name).tag(String(engine.id))
                         }
@@ -3559,6 +3569,9 @@ struct ReaderView: View {
                         if offlineInstallation.isInstalled {
                             Text(OfflineSpeechSynthesizer.engineName).tag(OfflineSpeechSynthesizer.engineTag)
                         }
+                        if zhLLInstallation.isInstalled {
+                            Text(OfflineSpeechModel.zhLL.engineName).tag(OfflineSpeechModel.zhLL.engineTag)
+                        }
                         ForEach(httpTTSEngines) { engine in
                             Text(engine.name).tag(String(engine.id))
                         }
@@ -3566,8 +3579,14 @@ struct ReaderView: View {
                     if activeTTSEngineTag == EdgeSpeechSynthesizer.engineTag {
                         EdgeSpeechVoicePicker(selection: $edgeSpeechVoice)
                     }
+                    if activeTTSEngineTag == OfflineSpeechModel.zhLL.engineTag {
+                        ZhLLVoicePicker(selection: $zhLLVoice)
+                    }
                     if !offlineInstallation.isInstalled {
                         OfflineSpeechModelControls(installation: offlineInstallation)
+                    }
+                    if !zhLLInstallation.isInstalled {
+                        OfflineSpeechModelControls(installation: zhLLInstallation, synthesizer: .zhLL)
                     }
                     Picker("系统声音", selection: $systemTTSVoice) {
                         Text("系统默认中文声音").tag("")
@@ -4360,6 +4379,7 @@ struct ReaderView: View {
         switch activeTTSEngineTag {
         case EdgeSpeechSynthesizer.engineTag: .edge(edgeSpeechVoice)
         case OfflineSpeechSynthesizer.engineTag: .offline
+        case OfflineSpeechModel.zhLL.engineTag: .zhLL(zhLLVoice)
         default: nil
         }
     }
@@ -4371,6 +4391,7 @@ struct ReaderView: View {
 
     private func supportsTTSEngine(_ tag: String) -> Bool {
         if tag == OfflineSpeechSynthesizer.engineTag { return offlineInstallation.isInstalled }
+        if tag == OfflineSpeechModel.zhLL.engineTag { return zhLLInstallation.isInstalled }
         return tag.isEmpty || tag == EdgeSpeechSynthesizer.engineTag
             || httpTTSEngines.contains { String($0.id) == tag }
     }
@@ -4416,11 +4437,15 @@ struct ReaderView: View {
             let snapshot = await OfflineSpeechSynthesizer.shared.currentInstallationState()
             if !Task.isCancelled, offlineInstallation == .checking { offlineInstallation = snapshot }
         }
+        if zhLLInstallation == .checking {
+            let snapshot = await OfflineSpeechSynthesizer.zhLL.currentInstallationState()
+            if !Task.isCancelled, zhLLInstallation == .checking { zhLLInstallation = snapshot }
+        }
         let values = try? await HttpTTSLibraryModel.loadStoredEngines()
         guard !Task.isCancelled, let values else { return }
         httpTTSEngines = values
         hasLoadedSpeechEngines = true
-        if appTTSEngine != OfflineSpeechSynthesizer.engineTag, !supportsTTSEngine(appTTSEngine) {
+        if appTTSEngine != OfflineSpeechSynthesizer.engineTag, appTTSEngine != OfflineSpeechModel.zhLL.engineTag, !supportsTTSEngine(appTTSEngine) {
             appTTSEngine = ""
         }
     }

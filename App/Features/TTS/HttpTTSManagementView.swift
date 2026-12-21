@@ -115,6 +115,8 @@ struct HttpTTSManagementView: View {
     @State private var exportsFile = false
     @State private var exportDocument = HttpTTSJSONDocument(data: Data("[]".utf8))
     @State private var offlineInstallation = OfflineSpeechSynthesizer.InstallationState.checking
+    @State private var zhLLInstallation = OfflineSpeechSynthesizer.InstallationState.checking
+    @AppStorage("zhLLTtsVoice") private var zhLLVoice = ZhLLVoice.narrator
 
     var body: some View {
         List {
@@ -143,6 +145,14 @@ struct HttpTTSManagementView: View {
                 Text(OfflineSpeechSynthesizer.engineName)
             } footer: {
                 Text("下载一次即可离线朗读，书籍正文留在设备上。")
+            }
+            Section {
+                if zhLLInstallation.isInstalled { ZhLLVoicePicker(selection: $zhLLVoice) }
+                OfflineSpeechModelControls(installation: zhLLInstallation, includesPreview: true, synthesizer: .zhLL, voice: zhLLVoice)
+            } header: {
+                Text(OfflineSpeechModel.zhLL.engineName)
+            } footer: {
+                Text("5 个普通话音色，适合多人朗读，书籍正文留在设备上。英文单词和单独的「嗯」「啊」念不出，多人朗读时这些句子改用系统声音。")
             }
             Section("自定义 HTTP TTS 引擎") {
                 let engines = model.engines
@@ -202,6 +212,11 @@ struct HttpTTSManagementView: View {
         .task {
             for await state in await OfflineSpeechSynthesizer.shared.installationUpdates() {
                 offlineInstallation = state
+            }
+        }
+        .task {
+            for await state in await OfflineSpeechSynthesizer.zhLL.installationUpdates() {
+                zhLLInstallation = state
             }
         }
         .sheet(isPresented: $showsTextImport) {
@@ -276,9 +291,25 @@ private struct EdgeSpeechVoiceList: View {
     }
 }
 
+struct ZhLLVoicePicker: View {
+    @Binding var selection: ZhLLVoice
+
+    var body: some View {
+        Picker("zh-ll 音色", selection: $selection) {
+            ForEach(ZhLLVoice.allCases) { Text($0.name).tag($0) }
+        }
+    }
+}
+
 struct OfflineSpeechModelControls: View {
     let installation: OfflineSpeechSynthesizer.InstallationState
     var includesPreview = false
+    var synthesizer = OfflineSpeechSynthesizer.shared
+    var voice = ZhLLVoice.narrator
+    private var model: OfflineSpeechModel { synthesizer.model }
+    private var engine: ReaderSpeechController.SynthesisEngine {
+        model.engineTag == OfflineSpeechModel.zhLL.engineTag ? .zhLL(voice) : .offline
+    }
     @AppStorage("appTtsEngine") private var appTTSEngine = ""
     @StateObject private var preview = ReaderSpeechController()
 
@@ -290,43 +321,44 @@ struct OfflineSpeechModelControls: View {
             case .installed:
                 if includesPreview {
                     Button(preview.hasActivePlayback ? "停止试听" : "试听离线中文语音", systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill") {
-                        preview.toggleSynthesized(.offline, text: "你好，语音已经下载完成。现在可以离线朗读这本书。")
+                        preview.toggleSynthesized(engine, text: "你好，语音已经下载完成。现在可以离线朗读这本书。")
                     }
-                    if appTTSEngine == OfflineSpeechSynthesizer.engineTag {
+                    if appTTSEngine == model.engineTag {
                         Label("已设为全局朗读引擎", systemImage: "checkmark")
                             .foregroundStyle(.secondary)
                     } else {
-                        Button("设为全局朗读引擎") { appTTSEngine = OfflineSpeechSynthesizer.engineTag }
+                        Button("设为全局朗读引擎") { appTTSEngine = model.engineTag }
                     }
                     if let error = preview.errorMessage {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
                 }
             case .downloading(let bytes):
-                let total = max(OfflineSpeechSynthesizer.downloadByteCount, 1)
+                let total = max(model.downloadByteCount, 1)
                 let clamped = min(max(bytes, 0), total)
                 let percentage = clamped * 100 / total
                 ProgressView(value: Double(clamped), total: Double(total)) {
-                    Text(clamped == 0 ? "正在连接离线语音服务器…" : "正在下载 MeloTTS")
+                    Text(clamped == 0 ? "正在连接离线语音服务器…" : "正在下载 \(model.shortName)")
                 } currentValueLabel: {
                     Text(String(format: "%lld%% · %.1f / %.1f MB", percentage, Double(clamped) / 1_000_000, Double(total) / 1_000_000))
                         .monospacedDigit()
                 }
                 .progressViewStyle(.linear)
                 Button("取消下载", role: .destructive) {
-                    Task { await OfflineSpeechSynthesizer.shared.cancelInstallation() }
+                    Task { await synthesizer.cancelInstallation() }
                 }
             case .verifying:
-                ProgressView("正在校验并安装 MeloTTS…")
+                ProgressView("正在校验并安装 \(model.shortName)…")
             case .unavailable, .failed:
-                Button("下载 MeloTTS（约 75 MB）", systemImage: "arrow.down.circle") {
-                    Task { try? await OfflineSpeechSynthesizer.shared.install() }
+                Button("下载 \(model.shortName)（约 \((model.downloadByteCount + 500_000) / 1_000_000) MB）", systemImage: "arrow.down.circle") {
+                    Task { try? await synthesizer.install() }
                 }
                 if case .failed(let error) = installation {
                     Text(error).font(.footnote).foregroundStyle(.red)
                 }
             }
         }
+        .onChange(of: voice) { _ in preview.stop() }
         .onDisappear { preview.stop() }
     }
 }

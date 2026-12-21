@@ -8,6 +8,7 @@ enum CastVoice: Codable, Hashable, Sendable {
     case edge(String)
     case http(Int64, String)
     case offline
+    case zhLL(Int)
 
     static let standard = Self.system("", 100)
 
@@ -21,6 +22,7 @@ enum CastVoice: Codable, Hashable, Sendable {
             case .yunxi, .yunyang, .yunjian, .yunxia, .wanLung, .yunJhe: return "他"
             case nil: return nil
             }
+        case .zhLL(let id): return ZhLLVoice(rawValue: id).map { $0.isFemale ? "她" : "他" }
         case .system(let id, _):
             guard !id.isEmpty, let voice = AVSpeechSynthesisVoice(identifier: id) else { return nil }
             switch voice.gender {
@@ -29,6 +31,14 @@ enum CastVoice: Codable, Hashable, Sendable {
             default: return nil
             }
         default: return nil
+        }
+    }
+
+    /// Synthesized on the device, so preparing several clips ahead costs nothing.
+    var isOffline: Bool {
+        switch self {
+        case .offline, .zhLL: return true
+        default: return false
         }
     }
 
@@ -42,6 +52,7 @@ enum CastVoice: Codable, Hashable, Sendable {
             let name = engines.first { $0.id == id }?.name ?? "引擎已移除"
             return voice.isEmpty ? name : "\(name) · \(voice)"
         case .offline: return OfflineSpeechSynthesizer.engineName
+        case let .zhLL(id): return ZhLLVoice(rawValue: id)?.name ?? OfflineSpeechModel.zhLL.engineName
         }
     }
 }
@@ -60,10 +71,17 @@ struct CastPart: Sendable {
     }
 }
 
+/// Where automatic casting finds its voices.
+enum CastPool: CaseIterable, Hashable {
+    case system, edge, offline
+}
+
 struct ReaderCastProfile: Codable, Equatable {
     typealias Role = DialogueScript.Role
     var enabled = false
     var onlineVoices = false
+    // Optional, because profiles saved by earlier versions lack it.
+    var offlineVoices: Bool?
     var manual: [Role: CastVoice] = [:]
     var automatic: [Role: CastVoice] = [:]
     var characters: [String] = []
@@ -71,6 +89,18 @@ struct ReaderCastProfile: Codable, Equatable {
     var voiceHints: [String: String]?
     var corrections: [String: [Int: Role]] = [:]
     var editedChapters: [String] = []
+
+    var pool: CastPool {
+        get { offlineVoices == true ? .offline : onlineVoices ? .edge : .system }
+        set {
+            offlineVoices = newValue == .offline
+            onlineVoices = newValue == .edge
+        }
+    }
+
+    /// True until the reader picks a pool or a voice. Automatic system voices
+    /// saved before the offline pool existed do not count as a choice.
+    var isUncast: Bool { offlineVoices == nil && !onlineVoices && manual.isEmpty }
 
     func voice(for role: Role) -> CastVoice {
         manual[role] ?? automatic[role] ?? .standard
@@ -102,6 +132,7 @@ struct ReaderCastProfile: Codable, Equatable {
         }
         // Existing roles never change when another chapter introduces a new character.
         var preferred: [String: [CastVoice]] = [:]
+        var narrator = manual[.narration] ?? automatic[.narration]
         for role in roles where manual[role] == nil && automatic[role] == nil {
             var choices = pool
             if case .named(let name) = role, let hint = voiceHints?[name] {
@@ -111,8 +142,14 @@ struct ReaderCastProfile: Codable, Equatable {
                 }
                 choices = preferred[hint] ?? pool
             }
+            if role != .narration, let narrator, case .zhLL = narrator {
+                // With only five speakers, keep the narrator out of the dialogue.
+                let others = choices.filter { $0 != narrator }
+                if !others.isEmpty { choices = others }
+            }
             guard let choice = choices.min(by: { counts[$0, default: 0] < counts[$1, default: 0] }) else { continue }
             automatic[role] = choice
+            if role == .narration { narrator = choice }
             counts[choice, default: 0] += 1
         }
     }
@@ -184,9 +221,11 @@ final class ReaderCast: ObservableObject {
         }
     }
 
-    private func voicePool(online: Bool) -> [CastVoice] {
-        if online {
-            return EdgeSpeechVoice.allCases.filter { $0.locale == "zh-CN" }.map { .edge($0.rawValue) }
+    private func voicePool(_ kind: CastPool) -> [CastVoice] {
+        switch kind {
+        case .edge: return EdgeSpeechVoice.allCases.filter { $0.locale == "zh-CN" }.map { .edge($0.rawValue) }
+        case .offline: return ZhLLVoice.castingOrder.map { .zhLL($0.rawValue) }
+        case .system: break
         }
         if pool.isEmpty {
             let voices = AVSpeechSynthesisVoice.speechVoices().filter { voice in
@@ -208,19 +247,23 @@ final class ReaderCast: ObservableObject {
         return pool
     }
 
-    func setEnabled(_ enabled: Bool) { change { $0.enabled = enabled } }
+    /// A book which was never cast starts with the offline speakers when they are installed.
+    func setEnabled(_ enabled: Bool, prefersOffline: Bool = false) {
+        if enabled, prefersOffline, profile.isUncast { setPool(.offline) }
+        change { $0.enabled = enabled }
+    }
 
-    func setOnline(_ enabled: Bool) {
-        let choices = voicePool(online: enabled)
+    func setPool(_ pool: CastPool) {
+        let choices = voicePool(pool)
         change {
-            $0.onlineVoices = enabled
+            $0.pool = pool
             $0.automatic = [:]
             $0.allocate(names: [], pool: choices)
         }
     }
 
     func assign(_ voice: CastVoice?, to role: Role) {
-        let choices = voicePool(online: profile.onlineVoices)
+        let choices = voicePool(profile.pool)
         change {
             $0.manual[role] = voice
             $0.allocate(names: [], pool: choices)
@@ -233,7 +276,7 @@ final class ReaderCast: ObservableObject {
     }
 
     func add(_ name: String, aliases: [String]) {
-        let choices = voicePool(online: profile.onlineVoices)
+        let choices = voicePool(profile.pool)
         change { next in
             next.allocate(names: [name], pool: choices)
             next.aliases = next.aliases.filter { $0.value != name && $0.key != name }
@@ -286,7 +329,7 @@ final class ReaderCast: ObservableObject {
             guard case .named(let name) = cue.role else { return nil }
             return name
         }
-        let choices = voicePool(online: profile.onlineVoices)
+        let choices = voicePool(profile.pool)
         change { $0.allocate(names: newNames, pool: choices, hints: parsed.voiceHints) }
         script = parsed
         return true
@@ -295,17 +338,22 @@ final class ReaderCast: ObservableObject {
     func parts(range: NSRange?, engines: [HttpTTS], startAt: Int = 0) -> [CastPart] {
         guard let script else { return [] }
         let corrections = overrides
-        var lines = script.lines(in: range, overrides: corrections)
+        let profile = profile
+        func resolve(_ role: Role) -> Role {
+            if case let .named(alias) = role, let name = profile.aliases[alias] { return .named(name) }
+            return role
+        }
+        func byClause(_ role: Role) -> Bool { profile.voice(for: resolve(role)).isOffline }
+        var lines = script.lines(in: range, overrides: corrections, clauses: byClause)
         if range == nil, startAt > 0, startAt < script.text.utf16.count,
            let index = lines.lastIndex(where: { $0.offset <= startAt }), lines[index].offset < startAt {
             // Keep prior lines for the back button, but do not replay text above the viewport.
             let end = lines.indices.contains(index + 1) ? lines[index + 1].offset : script.text.utf16.count
-            let tail = script.lines(in: NSRange(location: startAt, length: end - startAt), overrides: corrections)
+            let tail = script.lines(in: NSRange(location: startAt, length: end - startAt), overrides: corrections, clauses: byClause)
             lines.replaceSubrange(index...index, with: tail)
         }
         return lines.map { line in
-            var role = line.role
-            if case let .named(alias) = role, let name = profile.aliases[alias] { role = .named(name) }
+            let role = resolve(line.role)
             let part = DialogueScript.Line(text: line.text, role: role, offset: line.offset)
             return CastPart(line: part, voice: profile.voice(for: role), engines: engines)
         }
