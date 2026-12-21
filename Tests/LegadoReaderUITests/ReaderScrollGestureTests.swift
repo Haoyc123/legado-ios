@@ -178,13 +178,14 @@ final class ReaderScrollGestureTests: XCTestCase {
     }
 
     func testListenSettingsAddRoleAndShowPlaybackTab() throws {
-        let app = launchShortChapterReader()
+        let app = launchShortChapterReader(night: ProcessInfo.processInfo.environment["LEGADO_TEST_NIGHT"] == "1")
         let toggle = openCastSettings(app)
         let wasEnabled = toggle.value as? String == "1"
         func changeCast() { toggle.coordinate(withNormalizedOffset: .init(dx: 0.92, dy: 0.5)).tap() }
         if !wasEnabled { changeCast() }
         XCTAssertTrue(app.buttons["试听旁白"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["本章台词"].exists)
+        XCTAssertFalse(app.buttons["多人朗读帮助"].exists)
 
         // Demo books retain their cast across launches, including reruns of this test.
         let sample = app.buttons["试听Mira"]
@@ -206,6 +207,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         let awake = app.switches["朗读时保持亮屏"]
         for _ in 0..<4 where !awake.exists || !awake.isHittable { app.swipeUp() }
         XCTAssertTrue(awake.exists)
+        XCTAssertTrue(app.steppers["pacing.zhLLQuotationPause"].label.hasPrefix("对白停顿"))
+        XCTAssertTrue(app.steppers["pacing.zhLLParagraphPause"].label.hasPrefix("段落停顿"))
         for removed in ["按页朗读", "忽略音频焦点", "导航/提示中断后自动续播"] { XCTAssertFalse(app.switches[removed].exists, removed) }
         attachScreenshot(app)
         app.buttons["多人朗读"].firstMatch.tap()

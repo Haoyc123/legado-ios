@@ -122,7 +122,6 @@ struct ReaderCastSettings<Playback: View>: View {
     @State private var page = 0
     @State private var preparing = false
     @State private var refresh = 0
-    @State private var showHelp = false
     @State private var search = ""
     @State private var previewCue: Int?
     @State private var counts: [Role: Int] = [:]
@@ -151,13 +150,6 @@ struct ReaderCastSettings<Playback: View>: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationTitle("朗读设置")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if page == 0 {
-                        Button { showHelp = true } label: {
-                            Image(systemName: "questionmark.circle").accessibilityLabel("多人朗读帮助")
-                        }
-                    }
-                }
                 ToolbarItem(placement: .principal) {
                     Picker("朗读设置", selection: $page) {
                         Text("多人朗读").tag(0)
@@ -169,11 +161,6 @@ struct ReaderCastSettings<Playback: View>: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }.font(.body.weight(.semibold))
                 }
-            }
-            .alert("多人朗读", isPresented: $showHelp) {
-                Button("知道了", role: .cancel) {}
-            } message: {
-                Text("角色和音色按书保存在本机。轻点角色换声或设置别名，点播放键试听。在「刚才读到」中点说话人可改正这一句的归属。\n\n声音在本机合成，书籍正文留在设备上。")
             }
         }
         .tint(page == 0 ? CastStyle.tint : ReadingTheme.accent)

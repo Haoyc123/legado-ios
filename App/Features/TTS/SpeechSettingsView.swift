@@ -51,7 +51,7 @@ struct ZhLLPacingView: View {
     @StateObject private var preview = ReaderSpeechController(preview: true)
 
     var body: some View {
-        Form { ZhLLPacingSections(preview: preview) { EmptyView() } }
+        Form { ZhLLPacingSections(preview: preview) }
             .navigationTitle("语速和停顿")
             .navigationBarTitleDisplayMode(.inline)
             .onDisappear { preview.stop() }
@@ -59,19 +59,17 @@ struct ZhLLPacingView: View {
 }
 
 /// The owner of the preview stops it when the form closes.
-struct ZhLLPacingSections<Leading: View>: View {
+struct ZhLLPacingSections: View {
     @ObservedObject var preview: ReaderSpeechController
-    @ViewBuilder let leading: () -> Leading
     @State private var pacing = SpeechPacing.stored()
 
     var body: some View {
         Section {
-            leading()
             control("语速", .speed, step: 0.1)
             control("句末停顿", .sentence, step: 0.1)
             control("逗号停顿", .comma, step: 0.05)
-            control("对白前停顿", .quotation, step: 0.1)
-            control("换段停顿", .paragraph, step: 0.1)
+            control("对白停顿", .quotation, step: 0.1)
+            control("段落停顿", .paragraph, step: 0.1)
         }
         Section {
             HStack(spacing: 12) {
