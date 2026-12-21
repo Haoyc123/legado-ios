@@ -224,23 +224,32 @@ final class ReaderCast: ObservableObject {
         return true
     }
 
+    /// The sentences of a chapter for one voice, with the source offsets a cast has.
+    static func narration(of text: String, voice: ZhLLVoice, range: NSRange?, startAt: Int = 0) -> [CastPart] {
+        lines(of: DialogueScript(narrating: text), range: range, startAt: startAt).map { CastPart(line: $0, voice: voice) }
+    }
+
+    private static func lines(of script: DialogueScript, overrides: [Int: Role] = [:],
+                              range: NSRange?, startAt: Int) -> [DialogueScript.Line] {
+        var lines = script.lines(in: range, overrides: overrides, clauses: { _ in true })
+        if range == nil, startAt > 0, startAt < script.text.utf16.count,
+           let index = lines.lastIndex(where: { $0.offset <= startAt }), lines[index].offset < startAt {
+            // Keep prior lines for the back button, but do not replay text above the viewport.
+            let end = lines.indices.contains(index + 1) ? lines[index + 1].offset : script.text.utf16.count
+            let tail = script.lines(in: NSRange(location: startAt, length: end - startAt), overrides: overrides, clauses: { _ in true })
+            lines.replaceSubrange(index...index, with: tail)
+        }
+        return lines
+    }
+
     func parts(range: NSRange?, startAt: Int = 0) -> [CastPart] {
         guard let script else { return [] }
-        let corrections = overrides
         let profile = profile
         func resolve(_ role: Role) -> Role {
             if case let .named(alias) = role, let name = profile.aliases[alias] { return .named(name) }
             return role
         }
-        var lines = script.lines(in: range, overrides: corrections, clauses: { _ in true })
-        if range == nil, startAt > 0, startAt < script.text.utf16.count,
-           let index = lines.lastIndex(where: { $0.offset <= startAt }), lines[index].offset < startAt {
-            // Keep prior lines for the back button, but do not replay text above the viewport.
-            let end = lines.indices.contains(index + 1) ? lines[index + 1].offset : script.text.utf16.count
-            let tail = script.lines(in: NSRange(location: startAt, length: end - startAt), overrides: corrections, clauses: { _ in true })
-            lines.replaceSubrange(index...index, with: tail)
-        }
-        return lines.map { line in
+        return Self.lines(of: script, overrides: overrides, range: range, startAt: startAt).map { line in
             let role = resolve(line.role)
             let part = DialogueScript.Line(text: line.text, role: role, offset: line.offset, startsParagraph: line.startsParagraph)
             return CastPart(line: part, voice: profile.voice(for: role))

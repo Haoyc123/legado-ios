@@ -75,6 +75,8 @@ struct ReaderView: View {
     @State private var illustrationChapter: BookChapter?
     @State private var isAutoReading = false
     @State private var showsReaderMenu = false
+    @State private var bottomChromeHeight: CGFloat = 0
+    @State private var foldsListenCapsule = false
     @State private var followsSystemBrightness = true
     @State private var readerBrightness = 0.5
     @State private var brightnessBeforeReading = 0.5
@@ -162,6 +164,7 @@ struct ReaderView: View {
     @AppStorage("footerMode") private var footerMode = 0
     @AppStorage("autoReadSpeed") private var autoReadSpeed = 10
     @AppStorage("zhLLTtsVoice") private var zhLLVoice = ZhLLVoice.narrator
+    @AppStorage(SpeechPacing.Field.speed.rawValue) private var speechSpeed = SpeechPacing().speed
     @AppStorage("readAloudByPage") private var readAloudByPage = false
     @AppStorage("readAloudWakeLock") private var readAloudWakeLock = false
     @AppStorage("ignoreAudioFocus") private var ignoreAudioFocus = false
@@ -849,10 +852,21 @@ struct ReaderView: View {
                 },
                 bottomChrome: {
                     readerBottomPanel(layout)
+                        .background {
+                            GeometryReader { panel in
+                                Color.clear.task(id: panel.size.height) { bottomChromeHeight = panel.size.height }
+                            }
+                        }
                         .frame(width: layout.controls.width)
                         .offset(x: layout.controls.midX - proxy.size.width / 2)
                 }
             ))
+            .overlay(alignment: .bottomTrailing) {
+                listenCapsule
+                    .padding(.trailing, proxy.size.width - layout.controls.maxX + 14)
+                    .padding(.bottom, showsReaderMenu || layout.lowerPanel != nil ? bottomChromeHeight + 12 : 34)
+                    .animation(isEInkChrome ? nil : .easeOut(duration: 0.22), value: showsReaderMenu)
+            }
         }
         .background {
             ReaderPaperBackground(color: palette.resolved.base.background, image: palette.backgroundImage)
@@ -1209,6 +1223,12 @@ struct ReaderView: View {
         }
     }
 
+    private var spokenRange: NSRange? {
+        guard let range = speech.spokenRange else { return nil }
+        let images = ChapterInlineMedia(model.content).items.map(\.range).filter { $0.location >= range.location }
+        return ChapterInlineMedia.sourceRange(forReadingRange: range, excluding: images)
+    }
+
     @ViewBuilder private var selectionDismissArea: some View {
         if textSelection != nil {
             Color.clear.contentShape(Rectangle()).onTapGesture { textSelection = nil }
@@ -1469,6 +1489,7 @@ struct ReaderView: View {
             paperColor: palette.resolved.base.background, paperImage: palette.backgroundImage, adjacentChapterIndex: model.navigationIndex,
             chapterPreview: model.pageTurnPreview,
             highlights: visibleHighlights,
+            spokenRange: spokenRange,
             selection: textSelection,
             onSelectionChange: updateSelection
         )
@@ -1872,105 +1893,100 @@ struct ReaderView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: active ? "moon.fill" : "timer")
-                    .font(.system(size: 11, weight: .semibold))
-                Text(speechSleepTimerLabel)
-                    .font(.system(size: 12, weight: active ? .semibold : .medium).monospacedDigit())
-                    .lineLimit(1)
-            }
-            .foregroundStyle(active ? (isEInkChrome ? Color.primary : ReadingTheme.coral) : Color.secondary)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 28)
-            .background(
-                active
-                    ? (isEInkChrome ? Color.primary.opacity(0.08) : ReadingTheme.coral.opacity(isNightChrome ? 0.22 : 0.14))
-                    : Color.primary.opacity(isNightChrome ? 0.10 : 0.06),
-                in: Capsule()
-            )
-            .overlay {
-                if active && isEInkChrome {
-                    Capsule().strokeBorder(Color.primary.opacity(0.28), lineWidth: 0.75)
+            Group {
+                if speech.sleepTimerRemainingSeconds > 0 {
+                    Text(ReaderSpeechController.formattedSleepTimerClock(seconds: speech.sleepTimerRemainingSeconds))
+                        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                } else if speechChaptersRemaining > 0 {
+                    Text("\(speechChaptersRemaining) 章").font(.system(size: 13, weight: .semibold))
+                } else {
+                    Image(systemName: "timer").font(.system(size: 18, weight: .medium))
                 }
             }
+            .foregroundStyle(active && !isEInkChrome ? ReadingTheme.coral : Color.primary)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: 44, minHeight: 48).contentShape(Rectangle())
         }
         .accessibilityIdentifier("reader.speech.sleepTimer")
         .accessibilityLabel(speechSleepTimerLabel)
     }
 
-    private var speechControls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 2) {
-                Button(action: openCastSettings) {
-                    HStack(spacing: 10) {
-                        if speech.speaker != nil && !isEInkChrome {
-                            CastAvatar(role: speakingRole, size: 36)
-                        } else {
-                            Image(systemName: "waveform").font(.headline).frame(width: 34, height: 36)
-                        }
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 5) {
-                                Text(speech.speaker ?? "单人朗读").font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Image(systemName: "chevron.right").font(.caption2.bold())
-                            }
-                            Text(speech.speaker == nil ? "设置多人朗读" : "调整角色与音色")
-                                .font(.caption).opacity(0.72).lineLimit(2)
-                        }
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel("多人朗读设置")
-                .accessibilityValue(speech.speaker ?? "单人朗读")
-                .disabled(castLoad != nil || speech.awaitsContinuation)
-                Spacer(minLength: 2)
-                speechStep(-1)
-                Button(action: speech.togglePlaybackPause) {
-                    Image(systemName: speech.isPaused ? "play.fill" : "pause.fill")
-                        .font(.body.weight(.bold)).frame(width: 38, height: 38)
-                        .background(readerChromeTint.opacity(0.10), in: Circle())
-                        .frame(width: 44, height: 44)
-                }.accessibilityLabel(speech.isPaused ? "继续朗读" : "暂停朗读")
-                speechStep(1)
-            }
-            HStack(spacing: 8) {
-                speechSleepTimerMenu
-                Spacer(minLength: 0)
-            }
-        }
-        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 8)
-    }
-
-    private func speechStep(_ direction: Int) -> some View {
-        let forward = direction > 0
-        let page = speechPageIndex + direction
-        let hasPage = speechPageRanges.indices.contains(page)
-        let pageLabel = hasPage ? (forward ? "下一页" : "上一页") : (forward ? "下一章" : "上一章")
-        return Button {
-            if !readAloudByPage {
-                if forward { speech.nextSegment() } else { speech.previousSegment() }
-            } else if hasPage {
-                let offset = speechPageRanges[page].location
-                speechStartGeneration &+= 1
-                speechPageIndex = page
-                readerPosition = offset
-                readerJumpPosition = offset
-                speech.restartWhenReady { speakPage(at: page) }
-            } else {
-                moveSpeechToChapter(direction: direction)
+    private var speechSpeedMenu: some View {
+        Menu {
+            Picker("语速", selection: $speechSpeed) {
+                ForEach([1.5, 1.3, 1.15, 1, 0.85, 0.7, 0.6], id: \.self) { Text(speedLabel($0)).tag($0) }
             }
         } label: {
-            Image(systemName: forward ? "forward.fill" : "backward.fill")
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            Text(speedLabel(speechSpeed))
+                .font(.system(size: 14, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Color.primary)
+                .fixedSize()
+                .frame(minWidth: 48, minHeight: 48).contentShape(Rectangle())
         }
-        .disabled(speech.awaitsContinuation || (readAloudByPage && !hasPage && model.navigationIndex(direction: direction) == nil))
-        .accessibilityLabel(readAloudByPage ? pageLabel : (forward ? "下一段" : "上一段"))
+        .onChange(of: speechSpeed) { _ in speech.reloadPacing() }
+        .accessibilityLabel("语速")
+        .accessibilityValue(speedLabel(speechSpeed))
+        .accessibilityIdentifier("reader.listen.speed")
+    }
+
+    private func speedLabel(_ speed: Double) -> String { String(format: "%gx", speed) }
+
+    private var speechVoiceMenu: some View {
+        Menu {
+            if !cast.profile.enabled {
+                Picker("音色", selection: $zhLLVoice) {
+                    ForEach(ZhLLVoice.allCases) { Text($0.name).tag($0) }
+                }
+            }
+            Button(cast.profile.enabled ? "调整角色与音色" : "多人朗读", systemImage: "person.2.fill", action: openCastSettings)
+                .disabled(castLoad != nil || speech.awaitsContinuation)
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 48).contentShape(Rectangle())
+        }
+        .onChange(of: zhLLVoice) { _ in applyVoice() }
+        .accessibilityLabel("音色")
+        .accessibilityIdentifier("reader.listen.voice")
+    }
+
+    private func applyVoice() {
+        guard speech.hasActivePlayback, !cast.profile.enabled, let position = speech.castPosition else { return }
+        let paused = speech.isPaused
+        speechStartGeneration &+= 1
+        speech.restartWhenReady { startConfiguredSpeech(from: position) }
+        if paused, !speech.isPaused { speech.togglePlaybackPause() }
+    }
+
+    @ViewBuilder private var listenCapsule: some View {
+        if !model.hasImageContent, speech.hasActivePlayback || showsReaderMenu {
+            ReaderListenCapsule(
+                isActive: speech.hasActivePlayback,
+                isPlaying: speech.isSpeaking,
+                progress: speech.progress,
+                isNight: isNightChrome,
+                isEInk: isEInkChrome,
+                isFolded: $foldsListenCapsule,
+                cover: BookCoverArtwork(title: book.name, author: book.author, remoteURL: book.displayCoverURL,
+                                        source: model.imageSource, bookURL: book.bookUrl, width: 42, height: 58),
+                start: {
+                    foldsListenCapsule = false
+                    toggleSpeech()
+                },
+                togglePlayback: speech.togglePlaybackPause,
+                close: stopSpeechIfNeeded,
+                timer: { speechSleepTimerMenu },
+                speed: { speechSpeedMenu },
+                voice: { speechVoiceMenu }
+            )
+            .transition(.opacity)
+        }
     }
 
     private var readerBottomChrome: some View {
         VStack(spacing: 0) {
-            if speech.hasActivePlayback {
-                speechControls
-                ReaderStyleDivider(isEInk: isEInkChrome, inset: 16)
-            }
             if isAutoReading {
                 readerAutoReadBanner
                 ReaderStyleDivider(isEInk: isEInkChrome, inset: 16)
@@ -2008,13 +2024,6 @@ struct ReaderView: View {
                     readerChromeAction(comicAutoPaging ? "pause.fill" : "play.fill",
                                        comicAutoPaging ? "暂停翻页" : "自动翻页",
                                        isActive: comicAutoPaging, action: toggleComicAutoPaging)
-                } else {
-                    readerChromeAction(
-                        speech.hasActivePlayback ? "stop.fill" : "headphones",
-                        speech.hasActivePlayback ? "停止" : "朗读",
-                        isActive: speech.hasActivePlayback,
-                        action: speech.hasActivePlayback ? stopSpeechIfNeeded : toggleSpeech
-                    )
                 }
                 readerChromeAction("textformat.size", "外观") {
                     showsReaderMenu = false
@@ -2045,7 +2054,7 @@ struct ReaderView: View {
     }
 
     private var readerToolbarColumns: [GridItem] {
-        let actions = (model.canEditContent ? 5 : 4) + (speech.isPaused ? 1 : 0)
+        let actions = (model.canEditContent ? 4 : 3) + (model.hasImageContent ? 1 : 0)
         let count = dynamicTypeSize.isAccessibilitySize ? (actions + 1) / 2 : actions
         return Array(repeating: GridItem(.flexible(), spacing: 0), count: count)
     }
@@ -4126,9 +4135,8 @@ struct ReaderView: View {
             return
         }
         let offset = position ?? model.paragraphID(at: startPosition) ?? 0
-        let (text, start) = model.speechText(from: offset)
-        speechStartPoint = (start, offset)
-        speech.speak(text, voice: zhLLVoice, continuesAcrossChapters: true, startSegment: start)
+        speech.speakCast(ReaderCast.narration(of: content, voice: zhLLVoice, range: nil, startAt: offset),
+                         from: offset, namesSpeakers: false)
     }
 
     private func speakPage(at index: Int, from position: Int? = nil) {
@@ -4153,9 +4161,9 @@ struct ReaderView: View {
             speech.speakCast(parts, from: start)
             return
         }
-        let pageText = ChapterInlineMedia(model.content).textForReading(model.content as NSString, range: pageRange)
-        if pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continueSpeechToNextPage(); return }
-        speech.speak(pageText, voice: zhLLVoice, continuesAcrossChapters: true)
+        let parts = ReaderCast.narration(of: model.content, voice: zhLLVoice, range: pageRange)
+        if parts.isEmpty { continueSpeechToNextPage(); return }
+        speech.speakCast(parts, from: start, namesSpeakers: false)
     }
 
     private func continueSpeechToNextPage() {

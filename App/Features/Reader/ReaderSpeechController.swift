@@ -27,7 +27,14 @@ final class ReaderSpeechController: NSObject, ObservableObject, AVAudioPlayerDel
     private var castIndex = 0
     private var castPrefetch: [Int: Task<PreparedVoice, Error>] = [:]
     private var castRequest: Task<Void, Never>?
+    private var namesSpeakers = true
     var hasActivePlayback: Bool { isSpeaking || isPaused }
+    /// The spoken words in the chapter, without any image between them.
+    var spokenRange: NSRange? {
+        guard let castPosition, castParts.indices.contains(castIndex) else { return nil }
+        return NSRange(location: castPosition, length: castParts[castIndex].line.text.utf16.count)
+    }
+    var progress: Double { castParts.isEmpty ? 0 : Double(castIndex) / Double(castParts.count) }
     private var audioSessionActive = false
     private let synthesize: Synthesis
     private var audioPlayer: AVAudioPlayer?
@@ -708,12 +715,13 @@ final class ReaderSpeechController: NSObject, ObservableObject, AVAudioPlayerDel
 // A cast shares the session, interruption handling and chapter callbacks with
 // single-voice playback. The queue index is never a paragraph index.
 extension ReaderSpeechController {
-    func speakCast(_ parts: [CastPart], from offset: Int, continues: Bool = true) {
+    func speakCast(_ parts: [CastPart], from offset: Int, continues: Bool = true, namesSpeakers: Bool = true) {
         guard !parts.isEmpty else { stop(); return }
         clearPlayback()
         errorMessage = nil
         if !audioSessionActive { activateAudioSession() }
         continuesAcrossChapters = continues
+        self.namesSpeakers = namesSpeakers
         castParts = parts
         castIndex = parts.lastIndex { $0.line.offset <= offset } ?? 0
         let line = parts[castIndex].line
@@ -785,7 +793,7 @@ extension ReaderSpeechController {
         interruptionCoordinator.didStartPlaying()
         isSpeaking = true
         isPaused = false
-        speaker = part.line.role.label
+        speaker = namesSpeakers ? part.line.role.label : nil
         castPosition = part.line.offset
         currentSegmentIndex = castIndex
         beginContinuationBackgroundTask()
