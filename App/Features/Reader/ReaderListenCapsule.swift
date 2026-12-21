@@ -40,6 +40,8 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
             if isExpanded, drag.translation.width > 40 { isFolded = true }
         })
+        // Without its own element the cover takes the frame of the whole capsule after unfolding.
+        .accessibilityElement(children: .contain)
         .dynamicTypeSize(...DynamicTypeSize.large)
         .animation(isEInk ? nil : .easeInOut(duration: 0.3), value: isActive)
         .animation(isEInk ? nil : .easeInOut(duration: 0.3), value: isFolded)
