@@ -131,12 +131,15 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
             }
         }
 
-        func audio(text: String, rate: Int, followsSystemRate: Bool) async throws -> Data {
+        func audio(text: String, rate: Int, followsSystemRate: Bool, pacing: SpeechPacing, endsParagraph: Bool) async throws -> Data {
             switch self {
             case .offline:
                 try await OfflineSpeechSynthesizer.shared.audio(text: text, rate: rate, followsSystemRate: followsSystemRate)
             case .zhLL(let voice):
-                try await OfflineSpeechSynthesizer.zhLL.audio(text: text, rate: rate, followsSystemRate: followsSystemRate, voice: voice)
+                try await OfflineSpeechSynthesizer.zhLL.audio(
+                    text: text, rate: rate, followsSystemRate: followsSystemRate, voice: voice, pacing: pacing,
+                    trailing: endsParagraph ? pacing.pause(after: text, before: nil, startsParagraph: true) : nil
+                )
             case .edge(let voice):
                 try await EdgeSpeechSynthesizer.shared.audio(text: text, voice: voice, rate: rate, followsSystemRate: followsSystemRate)
             }
@@ -185,6 +188,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     private var systemSegmentIndex = 0
     private var followsSystemRate = true
     private var speechRate = 5
+    private var pacing = SpeechPacing.stored()
     private var readByPage = false
     private var streamsHTTPAudio = true
     private var voiceIdentifier = ""
@@ -531,6 +535,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
     ) {
         self.followsSystemRate = followsSystemRate
         self.speechRate = min(max(speechRate, 0), 45)
+        pacing = .stored()
         self.readByPage = readByPage
         self.streamsHTTPAudio = streamsHTTPAudio
         self.voiceIdentifier = voiceIdentifier
@@ -541,6 +546,22 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         self.bookName = bookName
         self.chapterTitle = chapterTitle
         self.author = author
+    }
+
+    /// Applies changed settings from the next clip on, without a restart.
+    func reloadPacing() {
+        let stored = SpeechPacing.stored()
+        guard stored != pacing else { return }
+        pacing = stored
+        if case .zhLL = synthesisEngine {
+            synthesisPrefetch.values.forEach { $0.cancel() }
+            synthesisPrefetch = [:]
+        }
+        for index in castPrefetch.keys where castParts.indices.contains(index) {
+            guard case .zhLL = castParts[index].voice else { continue }
+            castPrefetch.removeValue(forKey: index)?.cancel()
+        }
+        if !castParts.isEmpty, isSpeaking, audioPlayer != nil { prepareFollowingPart() }
     }
 
     func speak(_ text: String, continuesAcrossChapters: Bool = false, startSegment: Int = 0) {
@@ -939,6 +960,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
         let text = synthesisSegments[index]
         let rate = speechRate
         let followSystem = followsSystemRate
+        let pacing = pacing
+        let endsParagraph = !readByPage
         interruptionCoordinator.didStartPlaying()
         isSpeaking = true
         isPaused = false
@@ -962,7 +985,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
                         prepared.cancel()
                     }
                 } else {
-                    audio = try await synthesisEngine.audio(text: text, rate: rate, followsSystemRate: followSystem)
+                    audio = try await synthesisEngine.audio(text: text, rate: rate, followsSystemRate: followSystem, pacing: pacing, endsParagraph: endsParagraph)
                 }
                 try Task.checkCancellation()
                 guard !self.enforceSleepTimerIfExpired() else { return }
@@ -973,7 +996,7 @@ final class ReaderSpeechController: NSObject, ObservableObject, @preconcurrency 
                 for next in upcoming where self.synthesisSegments.indices.contains(next) && self.synthesisPrefetch[next] == nil {
                     let nextText = self.synthesisSegments[next]
                     self.synthesisPrefetch[next] = Task(priority: .utility) {
-                        try await synthesisEngine.audio(text: nextText, rate: rate, followsSystemRate: followSystem)
+                        try await synthesisEngine.audio(text: nextText, rate: rate, followsSystemRate: followSystem, pacing: pacing, endsParagraph: endsParagraph)
                     }
                 }
             } catch is CancellationError {
@@ -1272,7 +1295,16 @@ extension ReaderSpeechController {
         } else { moveCast(to: castIndex + 1) }
     }
 
-    private func bufferedVoice(_ part: CastPart) -> Task<Data, Error>? {
+    private func pause(afterPart index: Int) -> TimeInterval {
+        let line = castParts[index].line
+        guard castParts.indices.contains(index + 1) else { return pacing.pause(after: line.text, before: nil) }
+        let next = castParts[index + 1].line
+        return pacing.pause(after: line.text, before: next.text, changesSpeaker: next.role != line.role,
+                            startsParagraph: next.startsParagraph)
+    }
+
+    private func bufferedVoice(at index: Int) -> Task<Data, Error>? {
+        let part = castParts[index]
         let rate = speechRate, follows = followsSystemRate
         switch part.voice {
         case .system: return nil
@@ -1282,9 +1314,11 @@ extension ReaderSpeechController {
             }
         case let .zhLL(id):
             guard let voice = ZhLLVoice(rawValue: id) else { return nil }
+            let pacing = pacing, trailing = pause(afterPart: index)
             return Task {
                 try await OfflineSpeechSynthesizer.zhLL.audio(
-                    text: part.line.text, rate: rate, followsSystemRate: follows, voice: voice, requiresSpeech: true
+                    text: part.line.text, rate: rate, followsSystemRate: follows, voice: voice,
+                    pacing: pacing, trailing: trailing, requiresSpeech: true
                 )
             }
         case let .edge(raw):
@@ -1312,8 +1346,8 @@ extension ReaderSpeechController {
         }
     }
 
-    private func prepareVoice(_ part: CastPart) -> Task<PreparedVoice, Error>? {
-        guard let request = bufferedVoice(part) else { return nil }
+    private func prepareVoice(at index: Int) -> Task<PreparedVoice, Error>? {
+        guard let request = bufferedVoice(at: index) else { return nil }
         return Task {
             let bytes = try await withTaskCancellationHandler {
                 try await request.value
@@ -1327,7 +1361,7 @@ extension ReaderSpeechController {
         for next in castIndex + 1...castIndex + Self.castLookahead {
             guard castParts.indices.contains(next) else { return }
             guard next == castIndex + 1 || castParts[next].voice.isOffline else { return }
-            if castPrefetch[next] == nil { castPrefetch[next] = prepareVoice(castParts[next]) }
+            if castPrefetch[next] == nil { castPrefetch[next] = prepareVoice(at: next) }
         }
     }
 
@@ -1354,7 +1388,7 @@ extension ReaderSpeechController {
             return
         }
         beginContinuationBackgroundTask()
-        guard let audio = prepared ?? prepareVoice(part) else { fallbackForCastPart(); return }
+        guard let audio = prepared ?? prepareVoice(at: castIndex) else { fallbackForCastPart(); return }
         castRequest = Task { [weak self] in
             do {
                 let prepared = try await withTaskCancellationHandler {

@@ -147,7 +147,10 @@ struct HttpTTSManagementView: View {
                 Text("下载一次即可离线朗读，书籍正文留在设备上。")
             }
             Section {
-                if zhLLInstallation.isInstalled { ZhLLVoicePicker(selection: $zhLLVoice) }
+                if zhLLInstallation.isInstalled {
+                    ZhLLVoicePicker(selection: $zhLLVoice)
+                    NavigationLink("zh-ll 语速和停顿") { ZhLLPacingView() }
+                }
                 OfflineSpeechModelControls(installation: zhLLInstallation, includesPreview: true, synthesizer: .zhLL, voice: zhLLVoice)
             } header: {
                 Text(OfflineSpeechModel.zhLL.engineName)
@@ -298,6 +301,72 @@ struct ZhLLVoicePicker: View {
         Picker("zh-ll 音色", selection: $selection) {
             ForEach(ZhLLVoice.allCases) { Text($0.name).tag($0) }
         }
+    }
+}
+
+struct ZhLLPacingView: View {
+    @State private var pacing = SpeechPacing.stored()
+    @StateObject private var preview = ReaderSpeechController(preview: true)
+
+    var body: some View {
+        Form {
+            Section {
+                control("语速", .speed, step: 0.05)
+            } footer: {
+                Text("数值越小越慢，1 为模型原速。只用于 zh-ll，不受「跟随系统语速」和「朗读语速」影响。")
+            }
+            Section {
+                control("句末", .sentence, step: 0.1)
+                control("逗号", .comma, step: 0.05)
+                control("引出对白", .quotation, step: 0.1)
+                control("换人说话", .speaker, step: 0.1)
+                control("换段", .paragraph, step: 0.1)
+            } header: {
+                Text("停顿")
+            } footer: {
+                Text("换人和换段同时出现时取较长的停顿。逗号设为 0 时由模型自己停顿。")
+            }
+            Section {
+                Button(preview.hasActivePlayback ? "停止试听" : "试听",
+                       systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill", action: togglePreview)
+                if let message = preview.errorMessage ?? preview.playbackNotice {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("恢复默认") { pacing = .init() }.disabled(pacing == .init())
+            }
+        }
+        .navigationTitle("zh-ll 语速和停顿")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: pacing) { value in
+            value.store()
+            preview.reloadPacing()
+        }
+        .onDisappear { preview.stop() }
+    }
+
+    private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
+        let value = pacing[keyPath: field.path]
+        return Stepper("\(title)：\(String(format: "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
+            get: { value },
+            // Repeated steps would otherwise drift away from round values.
+            set: { pacing[keyPath: field.path] = ($0 * 100).rounded() / 100 }
+        ), in: field.range, step: step)
+        .accessibilityIdentifier("pacing.\(field.rawValue)")
+    }
+
+    private func togglePreview() {
+        if preview.hasActivePlayback { preview.stop(); return }
+        let lines: [(DialogueScript.Role, ZhLLVoice, String, Bool)] = [
+            (.narration, .bazong, "小船靠岸时，天刚刚亮。", false),
+            (.narration, .bazong, "林秋回过头，轻声问：", false),
+            (.named("林秋"), .fushiyu, "“前面就是你说的那座桥吗？”", false),
+            (.named("叶青"), .bingjiao, "“对，过了桥，就到家了。”", true),
+            (.narration, .bazong, "两个人都没有再说话。", true)
+        ]
+        preview.speakCast(lines.enumerated().map { index, line in
+            CastPart(line: .init(text: line.2, role: line.0, offset: index, startsParagraph: line.3),
+                     voice: .zhLL(line.1.rawValue), engines: [])
+        }, from: 0, continues: false)
     }
 }
 

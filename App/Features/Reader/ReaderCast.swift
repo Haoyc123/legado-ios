@@ -354,7 +354,7 @@ final class ReaderCast: ObservableObject {
         }
         return lines.map { line in
             let role = resolve(line.role)
-            let part = DialogueScript.Line(text: line.text, role: role, offset: line.offset)
+            let part = DialogueScript.Line(text: line.text, role: role, offset: line.offset, startsParagraph: line.startsParagraph)
             return CastPart(line: part, voice: profile.voice(for: role), engines: engines)
         }
     }

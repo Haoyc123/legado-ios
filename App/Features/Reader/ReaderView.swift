@@ -3582,6 +3582,9 @@ struct ReaderView: View {
                     if activeTTSEngineTag == OfflineSpeechModel.zhLL.engineTag {
                         ZhLLVoicePicker(selection: $zhLLVoice)
                     }
+                    if zhLLInstallation.isInstalled {
+                        NavigationLink("zh-ll 语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
+                    }
                     if !offlineInstallation.isInstalled {
                         OfflineSpeechModelControls(installation: offlineInstallation)
                     }

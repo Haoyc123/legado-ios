@@ -26,6 +26,7 @@ struct DialogueScript: Sendable {
         let text: String
         let role: Role
         let offset: Int
+        var startsParagraph = false
     }
 
     let text: String
@@ -108,7 +109,7 @@ struct DialogueScript: Sendable {
                 if part.contains(where: { $0.isLetter || $0.isNumber || $0.isSymbol }) {
                     let text = cut == words.endIndex && offset == overlap.location
                         ? words : part.trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append(Line(text: text, role: role, offset: offset))
+                    lines.append(Line(text: text, role: role, offset: offset, startsParagraph: startsParagraph(at: offset)))
                 }
                 guard cut != words.endIndex else { break }
                 let next = remaining[cut...].drop(while: \.isWhitespace)
@@ -126,6 +127,17 @@ struct DialogueScript: Sendable {
             }
         }
         return lines
+    }
+
+    private func startsParagraph(at offset: Int) -> Bool {
+        var index = offset
+        while index > 0 {
+            index -= 1
+            let unit = units[index]
+            if unit == 10 || unit == 13 || unit == 0x2029 { return true }
+            guard unit == Self.attachment || UnicodeScalar(unit).map(CharacterSet.whitespaces.contains) == true else { return false }
+        }
+        return false
     }
 
     /// Keep network requests short without changing the identity of a cue.

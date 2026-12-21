@@ -500,13 +500,17 @@ actor OfflineSpeechSynthesizer {
         return Double(attempt + 1) * 0.5
     }
 
-    /// Reads clause by clause, with a fixed pause after each one. A clause the
+    /// Reads clause by clause, resting after each one as `pacing` says. `trailing`
+    /// replaces the last rest when the caller knows what follows. A clause the
     /// model cannot pronounce stays silent unless `requiresSpeech` is set.
+    /// `pacing` sets the speed too; without it the general reading rate applies.
     func audio(
         text: String,
         rate: Int,
         followsSystemRate: Bool,
         voice: ZhLLVoice? = nil,
+        pacing: SpeechPacing? = nil,
+        trailing: TimeInterval? = nil,
         requiresSpeech: Bool = false
     ) throws -> Data {
         try Task.checkCancellation()
@@ -515,24 +519,35 @@ actor OfflineSpeechSynthesizer {
             throw Failure.needsDownload
         }
         let engine = try synthesisEngine()
-        let speed: Float = followsSystemRate ? 1 : min(max(Float(rate + 5) / 10, 0.5), 2.5)
-        let pause = Data(count: Int(SpeechClauses.pause * Double(engine.sampleRate)) * MemoryLayout<Int16>.size)
+        let speed: Float = pacing.map { Float($0.speed) }
+            ?? (followsSystemRate ? 1 : min(max(Float(rate + 5) / 10, 0.5), 2.5))
+        let pacing = pacing ?? .uniform
+        func silence(_ seconds: TimeInterval) -> Data {
+            Data(count: Int(max(seconds, 0) * Double(engine.sampleRate)) * MemoryLayout<Int16>.size)
+        }
         var pcm = Data()
         var isAudible = false
-        for clause in SpeechClauses.split(text) {
+        let clauses = SpeechClauses.split(text)
+        for (index, clause) in clauses.enumerated() {
             try Task.checkCancellation()
             let line = Self.pronounceable(clause)
             // A lone character needs more time than the model gives it.
             let isBrief = voice != nil && line.speech.count == 1
-            let speech = engine.pcm(
-                text: isBrief ? line.speech + "……" : line.text,
-                speaker: Int32(voice?.rawValue ?? 0),
-                speed: isBrief ? speed * 0.8 : speed,
-                gain: voice?.gain ?? 1
-            )
-            if !speech.isEmpty { isAudible = true }
-            pcm.append(speech)
-            pcm.append(pause)
+            let phrases = isBrief ? [line.speech + "……"] : pacing.comma > 0 ? SpeechClauses.phrases(line.text) : [line.text]
+            for (position, phrase) in phrases.enumerated() {
+                try Task.checkCancellation()
+                let speech = engine.pcm(
+                    text: phrase,
+                    speaker: Int32(voice?.rawValue ?? 0),
+                    speed: isBrief ? speed * 0.8 : speed,
+                    gain: voice?.gain ?? 1
+                )
+                if !speech.isEmpty { isAudible = true }
+                pcm.append(speech)
+                if position < phrases.count - 1 { pcm.append(silence(pacing.comma)) }
+            }
+            let next = clauses.indices.contains(index + 1) ? clauses[index + 1] : nil
+            pcm.append(silence(next == nil ? trailing ?? pacing.pause(after: clause, before: nil) : pacing.pause(after: clause, before: next)))
         }
         guard !pcm.isEmpty, isAudible || !requiresSpeech else { throw Failure.emptyAudio }
         return Self.wave(pcm, sampleRate: engine.sampleRate)

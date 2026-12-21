@@ -37,6 +37,53 @@ struct SpeechClausesTests {
         #expect(SpeechClauses.split(String(repeating: "山", count: 100) + "。”").count == 1)
     }
 
+    @Test func pausesFollowTheMarkAndWhatComesNext() {
+        let pacing = SpeechPacing()
+        #expect(pacing.pause(after: "他推开门。", before: "天亮了。") == 0.6)
+        #expect(pacing.pause(after: "“快走！”", before: "“好。”") == 0.6)
+        #expect(pacing.pause(after: "“走吧，”", before: "他说。") == 0.25)
+        #expect(pacing.pause(after: "她问：", before: "“你是谁？”", changesSpeaker: true) == 0.4)
+        #expect(pacing.pause(after: "她喊", before: "“走！”", changesSpeaker: true) == 0.4)
+        #expect(pacing.pause(after: "“你是谁？”", before: "没有人回答。", changesSpeaker: true) == 0.7)
+        #expect(pacing.pause(after: "“走吧，”", before: "他说。", changesSpeaker: true) == 0.7)
+        #expect(pacing.pause(after: "天亮了。", before: "“走吧。”", changesSpeaker: true, startsParagraph: true) == 0.9)
+        #expect(pacing.pause(after: "第三章 渡口", before: "雨停了。", startsParagraph: true) == 0.9)
+        #expect(pacing.pause(after: "天亮了。", before: nil) == 0.6)
+        #expect(pacing.pause(after: "他慢慢地", before: nil) == 0.25)
+        for (clause, next) in [("天亮了。", "走吧。"), ("她问：", "“谁？”"), ("他走了，", "没回头。")] {
+            #expect(SpeechPacing.uniform.pause(after: clause, before: next, changesSpeaker: true, startsParagraph: true) == 0.3)
+            #expect(SpeechPacing.uniform.pause(after: clause, before: next) == 0.3)
+        }
+    }
+
+    @Test func phrasesEndAtCommasWithoutLeavingALoneCharacter() {
+        #expect(SpeechClauses.phrases("小船靠岸时，天刚刚亮，雨停了。") == ["小船靠岸时，", "天刚刚亮，", "雨停了。"])
+        #expect(SpeechClauses.phrases("是，我知道。") == ["是，我知道。"])
+        #expect(SpeechClauses.phrases("我不去，你。") == ["我不去，你。"])
+        #expect(SpeechClauses.phrases("风，花，雪，月。") == ["风，花，", "雪，月。"])
+        #expect(SpeechClauses.phrases("没有逗号。") == ["没有逗号。"])
+    }
+
+    @Test func pacingIsStoredAndKeptInRange() throws {
+        let suite = "pacing-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(SpeechPacing.stored(in: defaults) == SpeechPacing())
+        var pacing = SpeechPacing()
+        pacing.speed = 0.7
+        pacing.comma = 0
+        pacing.store(in: defaults)
+        #expect(SpeechPacing.stored(in: defaults) == pacing)
+        defaults.set(9, forKey: SpeechPacing.Field.speed.rawValue)
+        #expect(SpeechPacing.stored(in: defaults).speed == 1.5)
+    }
+
+    @Test func linesKnowWhereAParagraphStarts() {
+        let lines = DialogueScript(text: "雨停了。天亮了。\n　　林安说：“走吧。别回头！”\n“好。”").lines(clauses: { _ in true })
+        #expect(lines.map(\.text) == ["雨停了。", "天亮了。", "林安说：", "“走吧。", "别回头！”", "“好。”"])
+        #expect(lines.map(\.startsParagraph) == [false, false, true, false, false, true])
+    }
+
     @Test func selectedRolesAreDividedWithSourceOffsets() {
         let text = "雨停了。天亮了。\n林安说：“走吧。别回头！”"
         let script = DialogueScript(text: text)

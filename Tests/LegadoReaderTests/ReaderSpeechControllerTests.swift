@@ -327,15 +327,21 @@ final class ReaderSpeechControllerTests: XCTestCase {
         cast.setEnabled(true, prefersOffline: true)
         await cast.prepare(content: text, chapter: "1")
         var pcm = Data()
-        for part in cast.parts(range: nil, engines: []) {
+        let pacing = SpeechPacing()
+        let parts = cast.parts(range: nil, engines: [])
+        for (index, part) in parts.enumerated() {
             guard case .zhLL(let id) = part.voice else { return XCTFail("Expected an offline voice") }
             let started = Date()
-            let clip = try await synthesizer.audio(text: part.line.text, rate: 5, followsSystemRate: true, voice: ZhLLVoice(rawValue: id), requiresSpeech: true)
+            let next = parts.indices.contains(index + 1) ? parts[index + 1].line : nil
+            let pause = pacing.pause(after: part.line.text, before: next?.text, changesSpeaker: next.map { $0.role != part.line.role } ?? false,
+                                     startsParagraph: next?.startsParagraph ?? false)
+            let clip = try await synthesizer.audio(text: part.line.text, rate: 5, followsSystemRate: true, voice: ZhLLVoice(rawValue: id),
+                                                   pacing: pacing, trailing: pause, requiresSpeech: true)
             let samples = clip.dropFirst(44)
             let seconds = Double(samples.count) / 32_000
-            print("ZHLL \(part.line.role.label) \(ZhLLVoice(rawValue: id)!) \(part.line.text) audio=\(seconds) synth=\(Date().timeIntervalSince(started))")
-            XCTAssertGreaterThan(seconds, SpeechClauses.pause + 0.1)
-            XCTAssertTrue(samples.suffix(Int(SpeechClauses.pause * 32_000)).allSatisfy { $0 == 0 })
+            print("ZHLL \(part.line.role.label) \(ZhLLVoice(rawValue: id)!) \(part.line.text) audio=\(seconds) pause=\(pause) synth=\(Date().timeIntervalSince(started))")
+            XCTAssertGreaterThan(seconds, pause + 0.1)
+            XCTAssertTrue(samples.suffix(Int(pause * 32_000)).allSatisfy { $0 == 0 })
             pcm.append(samples)
         }
         if let output = environment["LEGADO_ZHLL_OUTPUT"] { try pcm.write(to: URL(fileURLWithPath: output)) }
