@@ -429,7 +429,7 @@ struct ReaderView: View {
                 cast: cast, book: model.book.name, chapter: castChapter, content: model.content,
                 currentOffset: castEdit?.offset,
                 onClose: { closeCastSettings(changed: $0) }
-            )
+            ) { speechPlaybackSettings }
         case .clickActions: clickActionSettings
         case .editor: contentEditor
         }
@@ -1925,28 +1925,42 @@ struct ReaderView: View {
 
     private func speedLabel(_ speed: Double) -> String { String(format: "%.1fx", speed) }
 
+    /// `nil` reads with the cast of the book, otherwise one voice reads everything.
+    private var listenVoice: Binding<ZhLLVoice?> {
+        Binding(get: { cast.profile.enabled ? nil : zhLLVoice }, set: { voice in
+            cast.setEnabled(voice == nil)
+            if let voice { zhLLVoice = voice }
+            applyVoice()
+        })
+    }
+
     private var speechVoiceMenu: some View {
         Menu {
-            if !cast.profile.enabled {
-                Picker("音色", selection: $zhLLVoice) {
-                    ForEach(ZhLLVoice.allCases) { Text($0.name).tag($0) }
-                }
+            Picker("朗读方式", selection: listenVoice) {
+                Label("多人朗读", systemImage: "person.2.fill").tag(ZhLLVoice?.none)
             }
-            Button(cast.profile.enabled ? "调整角色与音色" : "多人朗读", systemImage: "person.2.fill", action: openCastSettings)
-                .disabled(castLoad != nil || speech.awaitsContinuation)
+            .pickerStyle(.inline)
+            Picker("单人音色", selection: listenVoice) {
+                ForEach(ZhLLVoice.castingOrder) { Label($0.name, systemImage: $0.symbol).tag(Optional($0)) }
+            }
+            .pickerStyle(.inline)
+            Section {
+                Button("朗读设置", systemImage: "gearshape.fill", action: openCastSettings)
+            }
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color.primary)
                 .readerListenItem(drawnWidth: 17)
         }
-        .onChange(of: zhLLVoice) { _ in applyVoice() }
+        .readerFixedMenuOrder()
+        .disabled(castLoad != nil || speech.awaitsContinuation)
         .accessibilityLabel("音色")
         .accessibilityIdentifier("reader.listen.voice")
     }
 
     private func applyVoice() {
-        guard speech.hasActivePlayback, !cast.profile.enabled, let position = speech.castPosition else { return }
+        guard speech.hasActivePlayback, let position = speech.castPosition else { return }
         let paused = speech.isPaused
         speechStartGeneration &+= 1
         speech.restartWhenReady { startConfiguredSpeech(from: position) }
@@ -3413,6 +3427,50 @@ struct ReaderView: View {
             .map(ReaderTapZone.normalized)
     }
 
+    @ViewBuilder private var speechPlaybackSettings: some View {
+        if speechInstallation.isInstalled {
+            Section("声音") {
+                ZhLLVoicePicker(selection: $zhLLVoice)
+                NavigationLink("语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
+            }
+        } else {
+            Section("离线语音") { OfflineSpeechModelControls(installation: speechInstallation) }
+        }
+        Section {
+            Stepper(ttsTimer > 0 ? "按时间定时：\(ttsTimer) 分钟" : "按时间定时：关闭", value: $ttsTimer, in: 0...180, step: 5)
+            Picker("按章节定时", selection: $ttsChapterTimer) {
+                Text("关闭").tag(0)
+                Text("读完本章停止").tag(1)
+                Text("读完 2 章停止").tag(2)
+                Text("读完 3 章停止").tag(3)
+                Text("读完 5 章停止").tag(5)
+                Text("读完 10 章停止").tag(10)
+            }
+        } header: {
+            Text("定时停止")
+        } footer: {
+            if speech.sleepTimerRemainingSeconds > 0 {
+                Text("本次朗读还剩 \(ReaderSpeechController.formattedSleepTimerCaption(seconds: speech.sleepTimerRemainingSeconds))\(speech.isPaused ? "（已暂停）" : "")")
+            } else if speechChaptersRemaining > 0 {
+                Text("将在读完剩余 \(speechChaptersRemaining) 章后自动停止")
+            }
+        }
+        Section("播放") {
+            Toggle("按页朗读", isOn: $readAloudByPage)
+            Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
+            Toggle("媒体上一首/下一首切换章节", isOn: $mediaButtonPerNext)
+        }
+        Section("来电和其他声音") {
+            Toggle("导航/提示中断后自动续播", isOn: $ttsResumeAfterInterruption)
+            Toggle("忽略音频焦点", isOn: $ignoreAudioFocus)
+            Toggle("忽略焦点时仍在来电时暂停", isOn: $pauseReadAloudWhilePhoneCalls)
+                .disabled(!ignoreAudioFocus)
+        }
+        if let error = speech.errorMessage {
+            Section { Text(error).font(.footnote).foregroundStyle(.red) }
+        }
+    }
+
     private var clickActionSettings: some View {
         ReaderClickActionsSheet { activeSheet = nil }
     }
@@ -3524,54 +3582,14 @@ struct ReaderView: View {
                 Section("朗读") {
                     Button(action: openCastSettings) {
                         HStack {
-                            Label("多人朗读", systemImage: "person.2.fill")
+                            Text("朗读设置").foregroundStyle(Color.primary)
                             Spacer()
-                            Text(cast.profile.enabled ? "已开启" : "未开启").foregroundStyle(.secondary)
+                            Text(cast.profile.enabled ? "多人朗读" : zhLLVoice.name).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .accessibilityIdentifier("reader.cast")
                     .disabled(castLoad != nil || speech.awaitsContinuation)
-                    if speechInstallation.isInstalled {
-                        ZhLLVoicePicker(selection: $zhLLVoice)
-                        NavigationLink("语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
-                    } else {
-                        OfflineSpeechModelControls(installation: speechInstallation)
-                    }
-                    Toggle("按页朗读", isOn: $readAloudByPage)
-                    Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
-                    Toggle("导航/提示中断后自动续播", isOn: $ttsResumeAfterInterruption)
-                    Toggle("忽略音频焦点", isOn: $ignoreAudioFocus)
-                    Toggle("忽略焦点时仍在来电时暂停", isOn: $pauseReadAloudWhilePhoneCalls)
-                        .disabled(!ignoreAudioFocus)
-                    Toggle("媒体上一首/下一首切换章节", isOn: $mediaButtonPerNext)
-                    Stepper("按时间定时：\(ttsTimer) 分钟", value: $ttsTimer, in: 0...180)
-                    Picker("按章节定时停止", selection: $ttsChapterTimer) {
-                        Text("关闭").tag(0)
-                        Text("读完本章停止").tag(1)
-                        Text("读完 2 章停止").tag(2)
-                        Text("读完 3 章停止").tag(3)
-                        Text("读完 5 章停止").tag(5)
-                        Text("读完 10 章停止").tag(10)
-                    }
-                    if speech.sleepTimerRemainingSeconds > 0 {
-                        let caption = ReaderSpeechController.formattedSleepTimerCaption(seconds: speech.sleepTimerRemainingSeconds)
-                        Text("本次朗读还剩 \(caption)\(speech.isPaused ? "（已暂停）" : "")")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else if ttsTimer > 0 && !speech.hasActivePlayback {
-                        Text("开始朗读后将在 \(ttsTimer) 分钟后自动停止")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    if speechChaptersRemaining > 0 {
-                        Text("将在读完剩余 \(speechChaptersRemaining) 章后自动停止")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    if let error = speech.errorMessage {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
                 }
 
                 Section("操作") {
@@ -4269,3 +4287,10 @@ private struct ReaderFailureTestLoader: ChapterContentLoading {
     }
 }
 #endif
+
+private extension View {
+    /// Menus which open upwards otherwise list their items from the bottom.
+    @ViewBuilder func readerFixedMenuOrder() -> some View {
+        if #available(iOS 16.0, *) { menuOrder(.fixed) } else { self }
+    }
+}

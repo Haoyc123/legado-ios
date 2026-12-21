@@ -24,6 +24,16 @@ enum ZhLLVoice: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var symbol: String {
+        switch self {
+        case .suyingxue: "sparkles"
+        case .gunian: "mustache.fill"
+        case .fushiyu: "camera.macro"
+        case .bingjiao: "graduationcap.fill"
+        case .bazong: "briefcase.fill"
+        }
+    }
+
     /// Brings the quieter speakers level with the others.
     var gain: Float {
         switch self {
