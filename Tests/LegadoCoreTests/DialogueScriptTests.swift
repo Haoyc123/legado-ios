@@ -129,6 +129,44 @@ struct DialogueScriptTests {
         #expect(DialogueScript.isPhrase("心中暗") && DialogueScript.isPhrase("话没") && !DialogueScript.isPhrase("心怡"))
     }
 
+    @Test func narrationAroundSpeechNamesTheSpeaker() {
+        let names: Set<String> = ["林安", "叶青"]
+        let text = """
+        “这就被发现了？”林安撇了撇嘴。
+        林安愣了一会，颓废地看着地面，“不知道。”
+        叶青笑了，伸手拍了拍他。“这才乖嘛。”
+        林安的调侃让叶青脸颊一红。“少贫嘴了！”
+        “我送你吧。”穿着蓝白病服的林安掀开被子。
+        “怎么，你没事吧？”看到对方的举动，叶青有些担心。
+        听到这话，叶青紧张起来，她担忧地对着林安说道：“你答应我。”
+        林安刚要开口，就看到叶青抬起右手。“别说了。”
+        """
+        #expect(roles(text, names: names) == ["林安", "林安", "叶青", "叶青", "林安", "叶青", "叶青", "叶青"].map(Role.named))
+    }
+
+    @Test func narrationAboutSomebodyElseDoesNotNameTheSpeaker() {
+        let names: Set<String> = ["林安", "叶青"]
+        let text = """
+        林安转过身，门外传来一个声音：“快走！”
+        “他什么也没学到。”林安察觉到这话里的嫉妒。
+        “真热闹。”他看着对面的林安。
+        林安停下脚步。“林安，你去哪里？”
+        “开门！”一阵敲门声把林安吓醒了。
+        """
+        #expect(roles(text, names: names) == Array(repeating: .dialogue, count: 5))
+    }
+
+    @Test func recurringSubjectsAreNamesWithoutAReportingVerb() {
+        let text = """
+        李火旺醒了过来。李火旺坐在床边。
+        “终于回来了。”李火旺松了一口气。
+        “开！”丹阳子的手指向地面。丹阳子没有回头。
+        丹阳子对众人很满意。病房门开了。病房门又关上了。病房门响了。
+        “是谁？”病房门突然开了。
+        """
+        #expect(roles(text) == [.named("李火旺"), .named("丹阳子"), .dialogue])
+    }
+
     @Test func inlineQuotationsMetadataAndTitlesStayInNarration() {
         let text = """
         第十二章：“局外人”
