@@ -55,7 +55,7 @@ let package = Package(
             ],
             sources: [
                 "Activity/ReadingActivityModel.swift", "RSS/RSSLibraryModel.swift",
-                "Explore/ExploreSourceViewModel.swift",
+                "Explore/ExploreSourceViewModel.swift", "Explore/DiscoverCatalog.swift", "Explore/DiscoverCheck.swift",
                 "Rules/RuleSubscriptionModel.swift",
                 "Sources/SourceLibraryModel.swift", "Rules/ReplaceRuleLibraryModel.swift", "Search/SearchViewModel.swift",
                 "Books/BookLibraryModel.swift", "Books/BookDetailViewModel.swift",
