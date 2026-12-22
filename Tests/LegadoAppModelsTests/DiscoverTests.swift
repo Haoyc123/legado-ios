@@ -38,6 +38,9 @@ struct DiscoverTests {
         #expect(text.heat == "111.9万热度")
         #expect(text.words == "954万字")
         #expect(DiscoverBookText.wordCount("155560") == "15万字")
+        book.kind = "原创-言情-近代现代-爱情,完结"
+        let jinjiang = DiscoverBookText(book)
+        #expect(jinjiang.topic == "近代现代-爱情" && jinjiang.category == "近代现代" && jinjiang.status == "完结")
     }
 
     // MARK: 检测队列

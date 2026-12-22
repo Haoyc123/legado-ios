@@ -246,7 +246,9 @@ struct DiscoverSourceListView: View {
 
     /// 有网址写网址，没有就写分组。
     private static func address(_ source: BookSource) -> String {
-        URL(string: source.bookSourceUrl)?.host ?? (source.groups.isEmpty ? source.bookSourceUrl : source.groups.joined(separator: " · "))
+        // 有的书源在网址后面直接接中文备注，只取域名部分。
+        source.bookSourceUrl.range(of: #"(?<=://)[A-Za-z0-9.-]+\.[A-Za-z0-9]+"#, options: .regularExpression).map { String(source.bookSourceUrl[$0]) }
+            ?? (source.groups.isEmpty ? source.bookSourceUrl : source.groups.joined(separator: " · "))
     }
 
     private func setShown(_ shown: Bool, _ source: BookSource) {

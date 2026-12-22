@@ -158,10 +158,16 @@ struct DiscoverBookText: Equatable, Sendable {
 
     init(_ book: SearchBook) {
         // 网页图标字体的私有区字符（如七猫热度后面的箭头）不是文字。
-        let kind = book.kind?.filter { !$0.unicodeScalars.contains { (0xE000...0xF8FF).contains($0.value) } }
+        var kind = book.kind?.filter { !$0.unicodeScalars.contains { (0xE000...0xF8FF).contains($0.value) } }
             .replacingOccurrences(of: "\u{00A0}", with: " ")
             .replacingOccurrences(of: #"(?<=[0-9.万亿])\s+(?=[万亿热人点收推])"#, with: "", options: .regularExpression) ?? ""
         var topics: [String] = []
+        // 晋江的「原创-言情-近代现代-爱情」：前两段每本都差不多，只留后面的。
+        var dashed: [String] = []
+        if let range = kind.range(of: #"\p{Han}+-\p{Han}+-\p{Han}+(-\p{Han}+)*"#, options: .regularExpression) {
+            dashed = Array(kind[range].components(separatedBy: "-").dropFirst(2))
+            kind.removeSubrange(range)
+        }
         for part in kind.components(separatedBy: CharacterSet(charactersIn: ",，|/·、;；\n\t ")) {
             let tag = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !tag.isEmpty else { continue }
@@ -173,6 +179,10 @@ struct DiscoverBookText: Equatable, Sendable {
         }
         topic = topics.first
         category = topics.count > 1 ? topics[1] : topics.first
+        if let era = dashed.first {
+            topic = dashed.joined(separator: "-")
+            category = era
+        }
         words = Self.wordCount(book.wordCount) ?? words
         intro = BookIntroContent.summary(book.intro)?
             .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
