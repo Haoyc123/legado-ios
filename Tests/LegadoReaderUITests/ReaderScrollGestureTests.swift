@@ -244,6 +244,52 @@ final class ReaderScrollGestureTests: XCTestCase {
         return app
     }
 
+    func testScrollingWhileListeningOffersAParagraphAndTheWayBack() throws {
+        try requireOfflineVoice()
+        let scene = """
+        林晚收了伞，站在茶馆的屋檐下。雨水顺着瓦片往下淌，在青石板上砸出一圈一圈的水花，街上已经看不见什么行人了。
+        “东西带来了吗？”林晚压低声音，朝街角看了一眼。
+        “带来了。”顾沉说，“不过我得先问你一句，你真的想好了？”
+        林晚没有立刻回答。她看着窗外的雨，看了很久，才慢慢把手里的油纸包推到桌子中间。
+
+        """
+        let app = launchShortChapterReader(chapter: String(repeating: scene, count: 8), night: ProcessInfo.processInfo.environment["LEGADO_TEST_NIGHT"] == "1",
+                                           extra: ["-pageAnim", "3"])
+        app.buttons["reader.listen.start"].tap()
+        let pause = app.buttons["暂停朗读"], page = app.collectionViews["reader.continuous"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        attachScreenshot(app)
+        let center = page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 5), "The capsule hides with the menu")
+        Thread.sleep(forTimeInterval: 12)
+        attachScreenshot(app)
+
+        let paragraph = app.buttons["reader.listen.paragraph"], back = app.buttons["reader.listen.return"]
+        XCTAssertFalse(paragraph.exists || back.exists)
+        page.swipeUp(velocity: .fast)
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 2))
+        XCTAssertTrue(back.waitForExistence(timeout: 2))
+        attachScreenshot(app)
+        XCTAssertTrue(paragraph.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(back.exists, "The page stays until the reader returns")
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 1)
+        attachScreenshot(app)
+
+        page.swipeUp(velocity: .fast)
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 2))
+        paragraph.tap()
+        XCTAssertTrue(paragraph.waitForNonExistence(timeout: 2))
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertFalse(back.exists, "The voice reads on screen again")
+        attachScreenshot(app)
+        center.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        app.buttons["reader.listen.close"].tap()
+    }
+
     func testVoiceScrollsOnIntoTheNextChapterInContinuousReader() throws {
         try requireOfflineVoice()
         let app = launchShortChapterReader(chapter: "短章正文，继续向下可以自然读到下一章。河面上的雾慢慢散开，对岸的灯还亮着，船夫收起了桨。",
