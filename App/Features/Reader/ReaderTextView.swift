@@ -215,6 +215,10 @@ struct ReaderTextView: UIViewRepresentable {
     var highlights: [ReaderHighlightSpan] = []
     /// The sentence being read aloud in the current chapter.
     var spokenRange: NSRange?
+    /// Where the voice is in the paged text. It moves on within a sentence that continues on the next page.
+    var speechPosition: Int?
+    var speakerCue: ReaderSpeechController.SpeakerCue?
+    var speechViewport: ReaderSpeechViewport?
     var selection: ReaderTextSelection?
     var onSelectionChange: (ReaderTextSelection?) -> Void = { _ in }
 
@@ -319,6 +323,10 @@ struct ReaderTextView: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.cancelTurnIfGeometryChanged(in: view)
         hardwareInput?.turn = { [weak coordinator = context.coordinator] direction in coordinator?.turnPage(direction) }
+        speechViewport?.visibleText = nil
+        speechViewport?.prepareChapterTurn = { [weak coordinator = context.coordinator] direction in
+            coordinator?.prepareChapterTurn(direction)
+        }
         let wasHoldingPage = context.coordinator.parent.holdsDisplayedPage
         let chapterChanged = context.coordinator.parent.chapterGeneration != chapterGeneration
         let paperChanged = context.coordinator.parent.paperColor != paperColor || context.coordinator.parent.paperImage !== paperImage
@@ -466,6 +474,10 @@ struct ReaderTextView: UIViewRepresentable {
         } else if jumpPosition == nil {
             context.coordinator.lastJumpPosition = nil
         }
+        if context.coordinator.lastSpeechPosition != speechPosition {
+            context.coordinator.lastSpeechPosition = speechPosition
+            if let speechPosition { context.coordinator.followSpeech(to: speechPosition, in: view) }
+        }
         if chapterChanged { context.coordinator.animateLoadedChapter(in: view) }
         context.coordinator.updateLoadingFooter(in: view, visible: isLoadingNextChapter)
         context.coordinator.updateAutoRead(
@@ -508,6 +520,7 @@ struct ReaderTextView: UIViewRepresentable {
         var continuationBodyStart: Int?
         private var layoutAnchor: Int?
         var lastJumpPosition: Int?
+        var lastSpeechPosition: Int?
         private(set) var pendingPagePosition: Int?
         private(set) var layoutGeneration = 0
         var lastViewportSize = CGSize.zero
@@ -788,6 +801,49 @@ struct ReaderTextView: UIViewRepresentable {
                 )
                 view.setContentOffset(CGPoint(x: 0, y: target), animated: false)
             }
+        }
+
+        /// Turns the page like a tap does when the voice reaches the neighboring page.
+        func followSpeech(to position: Int, in view: UITextView) {
+            let pages = pages(in: view)
+            let location = ReaderPositionResolver.renderedLocation(
+                position: inline.displayedOffset(position), prefixLength: renderedPrefixLength, renderedLength: view.textStorage.length
+            )
+            guard parent.pageAnimation != 3, pendingPagePosition == nil,
+                  let target = pages.firstIndex(where: { NSLocationInRange(location, $0.characterRange) }) else {
+                scroll(to: position, in: view)
+                return
+            }
+            let step = target - pageIndex(in: view, pages: pages)
+            if step == 0, turnView != nil {
+                // The turn to this page is still running.
+                layoutAnchor = position
+                return
+            }
+            guard abs(step) == 1, parent.turnStyle != nil, canAnimateSpeechTurn(in: view) else {
+                scroll(to: position, in: view)
+                return
+            }
+            rapidPacer.reset()
+            turnPage(step)
+            guard turnView != nil else { scroll(to: position, in: view); return }
+            layoutAnchor = position
+            if deferredTurnPosition != nil { deferredTurnPosition = (position, true) }
+        }
+
+        /// Display links stand still in the background, where a turn would never finish.
+        private func canAnimateSpeechTurn(in view: UITextView) -> Bool {
+            turnView == nil && panDirection == nil && !isTurningPage && !selectionController.isActive
+                && view.window != nil && UIApplication.shared.applicationState == .active
+        }
+
+        func prepareChapterTurn(_ direction: Int) {
+            guard let view = textView, parent.turnStyle != nil, !parent.holdsDisplayedPage, canAnimateSpeechTurn(in: view),
+                  let index = parent.adjacentChapterIndex(direction) else { return }
+            let pages = pages(in: view)
+            guard !pages.isEmpty else { return }
+            rapidPacer.reset()
+            chapterTurn = (index, direction, pageImage(pages[pageIndex(in: view, pages: pages)], in: view), 0.84)
         }
 
         func positionForReflow(in view: UITextView) -> Int {
@@ -1605,12 +1661,14 @@ struct ReaderTextView: UIViewRepresentable {
             turnDismissLink?.invalidate()
             turnDismissLink = nil
             turnDismissFrames = 0
+            let covered = turnView != nil
             turnView?.cancelAnimation()
             turnView?.removeFromSuperview()
             turnView = nil
             turnTextFrame = nil
             turnOffset = nil
             panDirection = nil
+            if covered, parent.spokenRange != nil { selectionController.drawSpokenSentence() }
             flushDeferredTurnUpdates()
         }
 
@@ -1742,6 +1800,20 @@ struct ReaderTextView: UIViewRepresentable {
                 if let gap = parent.spreadGap, let trailing = page.trailing {
                     trailing.draw(in: cg, manager: manager, frame: frame.offsetBy(dx: width + gap, dy: 0), left: left ?? inset.left)
                 }
+                guard manager === view.layoutManager, let spoken = parent.spokenRange else { return }
+                // The highlight is a layer over the live page, so the moving sheet needs its own.
+                var columns = [(page.leading, frame)]
+                if let gap = parent.spreadGap, let trailing = page.trailing {
+                    columns.append((trailing, frame.offsetBy(dx: width + gap, dy: 0)))
+                }
+                let fragments = columns.map { column, frame in
+                    ReaderTextFragment(chapterIndex: parent.chapterIndex, text: parent.text, inline: inline, bodyStart: renderedPrefixLength,
+                                       manager: manager, container: view.textContainer,
+                                       origin: CGPoint(x: frame.minX + inset.left, y: frame.minY - column.offset),
+                                       frame: CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: min(column.height, frame.height)))
+                }
+                ReaderSelectionController.spokenColor(parent).setFill()
+                ReaderSelectionController.spokenPath(spoken, in: fragments, lineSpacing: parent.lineSpacing).fill()
             }
         }
 

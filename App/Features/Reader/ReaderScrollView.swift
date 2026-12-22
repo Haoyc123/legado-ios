@@ -26,6 +26,7 @@ struct ReaderScrollView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: ReaderScrollCollectionView, coordinator: Coordinator) {
         coordinator.displayLink?.invalidate()
+        coordinator.glide.cancel()
         view.viewportChanged = nil
     }
 
@@ -38,6 +39,9 @@ struct ReaderScrollView: UIViewRepresentable {
         private let selectionController = ReaderSelectionController()
         private weak var view: ReaderScrollCollectionView?
         var displayLink: CADisplayLink?
+        let glide = ReaderScrollGlide()
+        private var followed: (chapter: Int, range: NSRange)?
+        private var lastBrowsed: CFTimeInterval = -.infinity
         private var lastTimestamp: CFTimeInterval = 0
         private var styleKey: (shared: String, highlights: [Int: [ReaderHighlightSpan]])?
         private var viewportHeight: CGFloat = 0
@@ -104,11 +108,14 @@ struct ReaderScrollView: UIViewRepresentable {
             let overlap = CGFloat(config.headerInset + config.footerInset) + CGFloat(config.fontSize * 2)
             config.hardwareInput?.turn = { [weak self, weak view] direction in
                 guard let self, let view, !self.selectionController.isActive else { return }
+                self.glide.cancel()
+                self.lastBrowsed = CACurrentMediaTime()
                 let bottom = max(0, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
                 let stride = max(1, view.bounds.height - overlap)
                 let y = min(max(0, view.contentOffset.y + CGFloat(direction) * stride), bottom)
                 view.setContentOffset(CGPoint(x: 0, y: y), animated: true)
             }
+            config.speechViewport?.visibleText = { [weak self] in self?.visibleText(in: $0) }
             if wasLoadingAhead, !parent.loadingAhead { requestedAhead = nil }
             if wasLoadingBehind, !parent.loadingBehind { requestedBehind = nil }
             wasLoadingAhead = parent.loadingAhead
@@ -223,6 +230,7 @@ struct ReaderScrollView: UIViewRepresentable {
                     seek(chapter: parent.activeIndex, position: position, includeHeading: position == 0)
                 }
             } else { jumpKey = nil }
+            followSpeech(in: view)
             selectionController.update(config)
             // Never reset the collection view's pan during ordinary scrolling.
             if view.panGestureRecognizer.isEnabled == selectionController.isActive {
@@ -252,6 +260,7 @@ struct ReaderScrollView: UIViewRepresentable {
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             selectionController.drawSpokenSentence()
+            if isBrowsing(scrollView) { lastBrowsed = CACurrentMediaTime() }
             guard !applying else { return }
             #if DEBUG
             if let offset = awaitingDecelerationOffset, scrollView.isDecelerating,
@@ -262,6 +271,8 @@ struct ReaderScrollView: UIViewRepresentable {
             #endif
             scheduleReport()
         }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { glide.cancel() }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             if !decelerate { scheduleReport() }
@@ -282,22 +293,25 @@ struct ReaderScrollView: UIViewRepresentable {
         }
 
         private func reportViewport() {
-            guard !parent.configuration.holdsDisplayedPage, let view, restored, let anchor = captureAnchor(),
-                  let chapter = chapterLayouts[anchor.chapter] else { return }
-            parent.onPositionChanged(anchor.chapter, anchor.position)
+            guard !parent.configuration.holdsDisplayedPage, let view, restored, let anchor = captureAnchor() else { return }
             let config = parent.configuration
-            let chapterRows = blocks.indices.filter { blocks[$0].chapter.chapter.id == anchor.chapter }
+            // The sentence being read can be on screen while the top line still belongs to the chapter before it.
+            let speaksBelow = anchor.chapter != parent.activeIndex && showsSpokenSentence(in: view)
+            let current = speaksBelow ? parent.activeIndex : anchor.chapter
+            parent.onPositionChanged(current, speaksBelow ? 0 : anchor.position)
+            let chapterRows = blocks.indices.filter { blocks[$0].chapter.chapter.id == current }
             let layout = view.collectionViewLayout as! ReaderContinuousLayout
             if let first = chapterRows.first, let last = chapterRows.last {
+                let content = blocks[first].chapter.chapter.content
                 let start = layout.frames[first].minY, end = layout.frames[last].maxY
                 let height = max(view.bounds.height, 1)
                 let total = max(Int(ceil((end - start) / height)), 1)
                 let page = min(max(Int(floor((view.contentOffset.y - start) / height)) + 1, 1), total)
                 if config.currentPage != page { config.currentPage = page }
                 if config.totalPages != total { config.totalPages = total }
-                let ranges = chapter.chapter.content.isEmpty ? [] : [NSRange(location: 0, length: chapter.chapter.content.utf16.count)]
+                let ranges = content.isEmpty ? [] : [NSRange(location: 0, length: content.utf16.count)]
                 if config.pageRanges != ranges { config.pageRanges = ranges }
-                let key = "\(anchor.chapter):\(page)"
+                let key = "\(current):\(page)"
                 if lastPageKey != key { lastPageKey = key; config.onPageChanged() }
             }
             let runway = view.bounds.height * 3
@@ -386,10 +400,89 @@ struct ReaderScrollView: UIViewRepresentable {
             let anchor = Anchor(chapter: chapter, position: max(position, 0), titleOffset: includeHeading ? 0 : nil, screenY: top)
             guard let y = offset(for: anchor, blocks: blocks, frames: layout.frames) else { return }
             reflowAnchor = nil
+            glide.cancel()
             // The following chapter may still be loading. Give the requested line
             // room to reach the top until the actual content fills the viewport.
             view.contentInset.bottom = max(y + view.bounds.height - layout.collectionViewContentSize.height, 0)
             view.setContentOffset(CGPoint(x: 0, y: max(y, 0)), animated: false)
+        }
+
+        // MARK: Following the voice
+
+        private func isBrowsing(_ view: UIScrollView) -> Bool {
+            view.isTracking || view.isDragging || view.isDecelerating
+        }
+
+        /// Scrolls only once a new sentence leaves the reading zone, so the text
+        /// before it stays on screen. A reader who scrolled away is left alone.
+        private func followSpeech(in view: ReaderScrollCollectionView) {
+            let config = parent.configuration
+            guard let range = config.spokenRange else { followed = nil; return }
+            guard followed?.chapter != parent.activeIndex || followed?.range != range,
+                  let sentence = sentenceFrame(range, chapter: parent.activeIndex) else { return }
+            followed = (parent.activeIndex, range)
+            guard !isBrowsing(view), !selectionController.isActive,
+                  CACurrentMediaTime() - lastBrowsed > ReaderFollowZone.browsingPause else { return }
+            let zone = ReaderFollowZone(view: view)
+            guard let y = zone.offset(for: sentence, from: view.contentOffset.y) else { return }
+            reflowAnchor = nil
+            // As in seek, the end of the last loaded chapter can still reach the zone.
+            let room = max(y, view.contentOffset.y) + view.bounds.height - view.collectionViewLayout.collectionViewContentSize.height
+            view.contentInset.bottom = max(view.contentInset.bottom, room)
+            let animated = !config.isEInkMode && !UIAccessibility.isReduceMotionEnabled && view.window != nil
+                && UIApplication.shared.applicationState == .active
+                && abs(y - view.contentOffset.y) < view.bounds.height * 2
+            if animated { glide.move(view, to: y) } else {
+                glide.cancel()
+                view.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+            }
+        }
+
+        private func sentenceFrame(_ range: NSRange, chapter id: Int) -> CGRect? {
+            guard let view, let chapter = chapterLayouts[id], chapter.chapter.error == nil, range.length > 0,
+                  let layout = view.collectionViewLayout as? ReaderContinuousLayout else { return nil }
+            let start = chapter.bodyStart + chapter.inline.displayedOffset(range.location)
+            let end = chapter.bodyStart + chapter.inline.displayedOffset(NSMaxRange(range)) - 1
+            guard start <= end, end < chapter.storage.length else { return nil }
+            func line(at character: Int) -> CGRect? {
+                let glyph = chapter.manager.glyphIndexForCharacter(at: character)
+                guard let row = blocks.firstIndex(where: { $0.chapter === chapter && NSLocationInRange(glyph, $0.glyphRange) }),
+                      layout.frames.indices.contains(row) else { return nil }
+                return chapter.manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                    .offsetBy(dx: 0, dy: layout.frames[row].minY - blocks[row].top)
+            }
+            guard let first = line(at: start), var last = line(at: end) else { return nil }
+            last.size.height = max(last.height - CGFloat(max(parent.configuration.lineSpacing, 0)), last.height / 2)
+            return first.union(last)
+        }
+
+        private func showsSpokenSentence(in view: UIScrollView) -> Bool {
+            parent.configuration.spokenRange.flatMap { sentenceFrame($0, chapter: parent.activeIndex) }?
+                .intersects(view.bounds) ?? false
+        }
+
+        /// The source range of the lines of a chapter which are completely on screen.
+        private func visibleText(in id: Int) -> NSRange? {
+            guard let view, let layout = view.collectionViewLayout as? ReaderContinuousLayout,
+                  let top = layout.row(at: view.bounds.minY), let bottom = layout.row(at: view.bounds.maxY) else { return nil }
+            let spacing = CGFloat(max(parent.configuration.lineSpacing, 0))
+            var characters: NSRange?
+            for row in top...bottom where blocks.indices.contains(row) && blocks[row].chapter.chapter.id == id {
+                let block = blocks[row], chapter = block.chapter
+                guard chapter.chapter.error == nil else { return nil }
+                let shift = layout.frames[row].minY - block.top
+                chapter.manager.enumerateLineFragments(forGlyphRange: block.glyphRange) { rect, _, _, glyphs, _ in
+                    guard rect.minY + shift >= view.bounds.minY - 0.5, rect.maxY - spacing + shift <= view.bounds.maxY + 0.5 else { return }
+                    let line = chapter.manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                    guard line.location >= chapter.bodyStart else { return }
+                    characters = characters.map { NSUnionRange($0, line) } ?? line
+                }
+            }
+            guard let characters, let chapter = chapterLayouts[id] else { return nil }
+            let length = chapter.chapter.content.utf16.count
+            let start = min(chapter.inline.sourceOffset(characters.location - chapter.bodyStart), length)
+            let end = min(chapter.inline.sourceOffset(NSMaxRange(characters) - chapter.bodyStart), length)
+            return end > start ? NSRange(location: start, length: end - start) : nil
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {

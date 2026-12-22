@@ -28,6 +28,14 @@ final class ReaderSpeechController: NSObject, ObservableObject, AVAudioPlayerDel
     private var castPrefetch: [Int: Task<PreparedVoice, Error>] = [:]
     private var castRequest: Task<Void, Never>?
     private var namesSpeakers = true
+    /// Changes each time another voice starts to speak in a cast.
+    struct SpeakerCue: Equatable {
+        let id: Int
+        let text: String
+    }
+    @Published private(set) var speakerCue: SpeakerCue?
+    private var cuedSpeaker: (role: DialogueScript.Role, voice: ZhLLVoice)?
+    private var speakerCueCount = 0
     var hasActivePlayback: Bool { isSpeaking || isPaused }
     /// The spoken words in the chapter, without any image between them.
     var spokenRange: NSRange? {
@@ -112,6 +120,8 @@ final class ReaderSpeechController: NSObject, ObservableObject, AVAudioPlayerDel
         clearSleepTimer()
         guard audioSessionActive else { return }
         clearPlayback()
+        cuedSpeaker = nil
+        speakerCue = nil
         endContinuationBackgroundTask()
         isSpeaking = false
         isPaused = false
@@ -732,6 +742,26 @@ extension ReaderSpeechController {
         playCastPart()
     }
 
+    private func announceSpeaker(of part: CastPart) {
+        guard namesSpeakers else {
+            cuedSpeaker = nil
+            speakerCue = nil
+            return
+        }
+        guard cuedSpeaker?.role != part.line.role || cuedSpeaker?.voice != part.voice else { return }
+        cuedSpeaker = (part.line.role, part.voice)
+        speakerCueCount += 1
+        let name = part.line.role == .dialogue ? "对白" : part.line.role.label
+        speakerCue = SpeakerCue(id: speakerCueCount, text: "\(part.voice.name)(\(name))")
+    }
+
+    /// Seconds until the voice reaches this share of the current sentence, or nil before its sound is ready.
+    func timeUntilSpoken(_ share: Double) -> TimeInterval? {
+        guard castParts.indices.contains(castIndex), let audioPlayer else { return nil }
+        let speech = max(audioPlayer.duration - pause(afterPart: castIndex), 0)
+        return speech * share - audioPlayer.currentTime
+    }
+
     private func moveCast(to index: Int) {
         audioPlayer?.stop()
         audioPlayer = nil
@@ -811,6 +841,7 @@ extension ReaderSpeechController {
                 player.delegate = self
                 audioPlayer = player
                 guard player.play() else { throw CocoaError(.fileReadCorruptFile) }
+                announceSpeaker(of: part)
                 endContinuationBackgroundTask()
                 updateNowPlaying()
                 prepareFollowingPart()

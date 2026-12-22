@@ -83,6 +83,9 @@ struct DialogueScript: Sendable {
         SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Words around speech which can stand where a name does, such as 心中暗 in “心中暗道”.
+    static func isPhrase(_ name: String) -> Bool { SpeakerReader.isPhrase(name) }
+
     private func clipped(_ range: NSRange) -> NSRange? {
         guard range.location >= 0, range.location < units.count, range.length > 0 else { return nil }
         var start = range.location
@@ -227,6 +230,17 @@ private struct SpeakerReader {
         "说话","说着","声音传来","突然间","传来","门外","屋里","想起","不知","知道","听到","听见","听说",
         "如下","比如","例如","来源","标题","书名","本章","本书","系统","公告","备注","关键字","关键词","简介","旁白","场景"
     ]
+    /// What follows the subject in 林晚心中暗道 and 林晚话没说完. A single 默 may end a name.
+    private static let innerSpeech = try! NSRegularExpression(pattern: #"""
+        (?: 的?(?:心中|心里|心裡|心下|心头|心頭|心底|心内|心內|口中|口里|嘴里|嘴裡|嘴上|嘴中)
+              (?:暗自|暗暗|默默|默念|默想|暗想|暗|默|想|又|也|不由|不禁)*
+          | 心想|暗自|暗暗|默默|默念|暗想|暗忖|暗
+          | 的?[话話](?:音|还|還|都|刚|剛|才|没|沒|未|一)* )$
+        """#, options: .allowCommentsAndWhitespace)
+    private static let phrase = try! NSRegularExpression(pattern: #"""
+        ^(?: [话話] | 心[中里裡下头頭底内內想道说說念] | 口[中里] | 嘴[里裡上中] | 脑[中里海] | 眼[中里]
+           | 暗[自暗中想叹嘆骂罵忖笑喜道] | 默[默念想] )
+        """#, options: .allowCommentsAndWhitespace)
     private var names: Set<String>
     private let aliases: [String: String]
     private var recent: [String] = []
@@ -250,6 +264,16 @@ private struct SpeakerReader {
     init(names: Set<String>, aliases: [String: String]) {
         self.names = names
         self.aliases = aliases
+    }
+
+    static func isPhrase(_ name: String) -> Bool {
+        phrase.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+    }
+
+    private static func withoutInnerSpeech(_ clause: String) -> String {
+        guard let match = innerSpeech.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
+              let range = Range(match.range, in: clause) else { return clause }
+        return String(clause[..<range.lowerBound])
     }
 
     static func isPadding(_ unit: UInt16) -> Bool {
@@ -408,6 +432,8 @@ private struct SpeakerReader {
         }
         if name.hasPrefix("【"), name.hasSuffix("】") { name = String(name.dropFirst().dropLast()) }
         if names.contains(name) { return name }
+        let person = Self.withoutInnerSpeech(name)
+        if person != name { return subject(in: person) }
         return speaker(in: name) ?? actor(in: name) ?? (valid(name) ? name : nil)
     }
 
@@ -443,6 +469,10 @@ private struct SpeakerReader {
             subject.removeFirst(word.count)
         }
         if names.contains(subject) { return subject }
+        subject = Self.withoutInnerSpeech(subject)
+        if names.contains(subject) { return subject }
+        // 林晚心道 names 林晚, while 叶无心道 can name 叶无心.
+        if subject.hasSuffix("心"), names.contains(String(subject.dropLast())) { return String(subject.dropLast()) }
         // Remove the person being addressed before consulting known names.
         if let receiver = subject.firstIndex(where: { "对向朝看冲望對".contains($0) }),
            receiver != subject.startIndex, subject.index(after: receiver) != subject.endIndex {
@@ -470,7 +500,7 @@ private struct SpeakerReader {
     private func valid(_ value: String) -> Bool {
         guard !value.isEmpty else { return false }
         if names.contains(value) { return true }
-        guard !Self.nonNames.contains(value), let first = value.first, value.allSatisfy({ $0.isLetter || $0 == "·" }) else { return false }
+        guard !Self.nonNames.contains(value), !Self.isPhrase(value), let first = value.first, value.allSatisfy({ $0.isLetter || $0 == "·" }) else { return false }
         if first.isASCII { return first.isUppercase && (2...16).contains(value.count) }
         if value.count == 1 { return "甲乙丙丁".contains(first) }
         return (2...4).contains(value.count) && !"这那有一他她它你我只又也就正都却从把被很的".contains(first)

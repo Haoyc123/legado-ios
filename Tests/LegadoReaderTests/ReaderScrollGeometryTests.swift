@@ -1510,6 +1510,54 @@ final class ReaderScrollGeometryTests: XCTestCase {
                       fixture.view.accessibilityValue ?? "Missing viewport report")
     }
 
+    func testVoiceScrollsOnlyPastTheReadingZoneAndReturnsTheSentenceToItsTop() async throws {
+        let chapters = [chapter(20)]
+        let fixture = host(chapters: chapters, active: 20)
+        defer { fixture.coordinator.displayLink?.invalidate(); fixture.coordinator.glide.cancel(); fixture.window.isHidden = true }
+        let view = fixture.view, line = (chapters[0].content as NSString).range(of: "\n").location + 1
+        let viewport = ReaderSpeechViewport()
+        func speak(_ paragraph: Int) async throws {
+            var next = surface(chapters: chapters, active: 20)
+            var configuration = next.configuration
+            configuration.speechViewport = viewport
+            configuration.spokenRange = NSRange(location: paragraph * line, length: line - 1)
+            next = .init(configuration: configuration, chapters: chapters, resetID: 0, activeIndex: 20, loadingAhead: false,
+                         loadingBehind: false, onNeedChapters: { _ in }, onPositionChanged: { _, _ in },
+                         onRetainChapters: { _ in }, onOpenComments: { _ in })
+            fixture.coordinator.parent = next
+            fixture.coordinator.update(view)
+            try await Task.sleep(nanoseconds: 700_000_000)
+        }
+        let start = view.contentOffset.y
+        var scrolled: Int?
+        for paragraph in 0..<12 where scrolled == nil {
+            try await speak(paragraph)
+            if abs(view.contentOffset.y - start) > 1 { scrolled = paragraph }
+        }
+        XCTAssertGreaterThan(try XCTUnwrap(scrolled), 2, "Sentences inside the zone must not move the page")
+        XCTAssertEqual(try sentenceTop(scrolled! * line, fixture), 844 * 0.28, accuracy: 1)
+
+        let settled = view.contentOffset.y
+        try await speak(scrolled! + 1)
+        XCTAssertEqual(view.contentOffset.y, settled, accuracy: 0.5)
+        try await speak(1)
+        XCTAssertLessThan(view.contentOffset.y, settled)
+
+        view.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        let visible = try XCTUnwrap(viewport.visibleText?(20))
+        XCTAssertGreaterThanOrEqual(try sentenceTop(visible.location, fixture), -0.5)
+        XCTAssertNil(viewport.visibleText?(21))
+    }
+
+    private func sentenceTop(_ position: Int, _ fixture: (window: UIWindow, view: ReaderScrollCollectionView, coordinator: ReaderScrollView.Coordinator)) throws -> CGFloat {
+        let layout = fixture.view.collectionViewLayout as! ReaderContinuousLayout
+        let chapter = try XCTUnwrap(fixture.coordinator.blocks.first?.chapter)
+        let glyph = chapter.manager.glyphIndexForCharacter(at: chapter.bodyStart + position)
+        let row = try XCTUnwrap(fixture.coordinator.blocks.firstIndex { NSLocationInRange(glyph, $0.glyphRange) })
+        return layout.frames[row].minY - fixture.coordinator.blocks[row].top
+            + chapter.manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - fixture.view.contentOffset.y
+    }
+
     private func chapter(_ index: Int) -> ReaderScrollChapter {
         .init(id: index, title: "第\(index)章", content: String(repeating: "正文包含中文、英文 words 与家庭表情👨‍👩‍👧‍👦，用于验证连续阅读的排版和位置。\n", count: 100))
     }

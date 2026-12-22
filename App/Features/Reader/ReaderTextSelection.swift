@@ -176,7 +176,8 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
     private let fill = CAShapeLayer()
     private let spoken = CAShapeLayer()
     private var spokenSentence: (chapter: Int, range: NSRange)?
-    private var spacingBelowLine: CGFloat = 0
+    private var lineSpacing = 0.0
+    private let speakerTag = ReaderSpeakerTag()
     private let handles = CAShapeLayer()
     private var start = CGPoint.zero
     private var end = CGPoint.zero
@@ -201,15 +202,32 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Drawn over the page like a selection, so following the voice never lays out the text again.
-    func drawSpokenSentence() {
-        guard let view, let spokenSentence else { spoken.removeFromSuperlayer(); return }
-        let rects = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
-            .flatMap { $0.rectangles(for: spokenSentence.range) }
+    static func spokenColor(_ configuration: ReaderTextView) -> UIColor {
+        UIColor(ReadingTheme.coral).withAlphaComponent(configuration.usesDarkPaper ? 0.30 : 0.20)
+    }
+
+    static func spokenPath(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> UIBezierPath {
+        let spacingBelowLine = max(CGFloat(lineSpacing) - 3, 0)
         let path = UIBezierPath()
-        for var rect in rects {
+        for var rect in fragments.flatMap({ $0.rectangles(for: range) }) {
             rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2)
             path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+        }
+        return path
+    }
+
+    /// Drawn over the page like a selection, so following the voice never lays out the text again.
+    func drawSpokenSentence() {
+        guard let view, let spokenSentence else {
+            spoken.removeFromSuperlayer()
+            speakerTag.removeFromSuperview()
+            return
+        }
+        let visible = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
+        let path = Self.spokenPath(spokenSentence.range, in: visible, lineSpacing: lineSpacing)
+        if speakerTag.isShowing {
+            let opening = NSRange(location: spokenSentence.range.location, length: min(spokenSentence.range.length, 1))
+            speakerTag.place(above: visible.lazy.compactMap { $0.rectangles(for: opening).first }.first, in: view)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -222,8 +240,9 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
 
     func update(_ configuration: ReaderTextView) {
         spokenSentence = configuration.spokenRange.map { (configuration.chapterIndex, $0) }
-        spoken.fillColor = UIColor(ReadingTheme.coral).withAlphaComponent(configuration.usesDarkPaper ? 0.30 : 0.20).cgColor
-        spacingBelowLine = max(configuration.lineSpacing - 3, 0)
+        spoken.fillColor = Self.spokenColor(configuration).cgColor
+        lineSpacing = configuration.lineSpacing
+        speakerTag.update(configuration.speakerCue, animated: !configuration.isEInkMode)
         drawSpokenSentence()
         onChange = configuration.onSelectionChange
         press.isEnabled = configuration.isSelectable && !configuration.holdsDisplayedPage

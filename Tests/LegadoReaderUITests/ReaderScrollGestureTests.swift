@@ -133,7 +133,7 @@ final class ReaderScrollGestureTests: XCTestCase {
             XCTAssertTrue(pause.waitForExistence(timeout: 10))
         }
 
-        // The cover folds and unfolds the capsule. A swipe to the right also folds it.
+        // The cover folds and unfolds the capsule.
         let cover = app.buttons["reader.listen.cover"]
         cover.tap()
         XCTAssertTrue(app.buttons["展开朗读菜单"].waitForExistence(timeout: 5))
@@ -141,17 +141,64 @@ final class ReaderScrollGestureTests: XCTestCase {
         attachScreenshot(app)
         cover.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
-        pause.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: voice.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
-        XCTAssertTrue(app.buttons["展开朗读菜单"].waitForExistence(timeout: 5))
-        XCTAssertFalse(pause.exists)
-        cover.tap()
-        XCTAssertTrue(pause.waitForExistence(timeout: 5))
-
         app.buttons["reader.listen.close"].tap()
         let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: cover)
         wait(for: [closed], timeout: 5)
         XCTAssertFalse(start.exists)
+    }
+
+    func testListenCapsuleDragsDocksToTheNearerSideAndMirrors() throws {
+        try requireOfflineVoice()
+        let text = String(repeating: "春雨落在乌篷船的顶上，河面泛起细密的涟漪。远处的灯塔亮了一下，又慢慢暗了下去。\n", count: 12)
+        let app = launchShortChapterReader(chapter: text, extra: ["-readerListenSide", "right"])
+        app.buttons["reader.listen.start"].tap()
+        let pause = app.buttons["暂停朗读"], cover = app.buttons["reader.listen.cover"]
+        let speed = app.buttons["reader.listen.speed"], voice = app.buttons["reader.listen.voice"]
+        let close = app.buttons["reader.listen.close"], timer = app.buttons["reader.speech.sleepTimer"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        let order = [close, voice, timer, speed, pause, cover]
+        XCTAssertEqual(order.map(\.frame.midX), order.map(\.frame.midX).sorted())
+        XCTAssertGreaterThan(cover.frame.maxX, app.frame.width - 30)
+        attachScreenshot(app)
+        app.terminate()
+
+        // Launch arguments override the saved side, so the drag needs a launch without them.
+        app.launchArguments.removeLast(2)
+        app.launch()
+        app.buttons["reader.listen.start"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        let page = app.textViews["reader.text"]
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        for (handle, side) in [(cover, 0.1), (speed, 0.9), (cover, 0.1)] {
+            handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: side, dy: 0.45)))
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(pause.exists, "A drag must not press the button under the finger")
+            let middles = order.map(\.frame.midX)
+            XCTAssertEqual(middles, side < 0.5 ? middles.sorted(by: >) : middles.sorted())
+            XCTAssertEqual(cover.frame.midY, app.frame.height * 0.45, accuracy: 30)
+            attachScreenshot(app)
+        }
+        cover.tap()
+        XCTAssertTrue(app.buttons["展开朗读菜单"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(cover.frame.minX, 30)
+        attachScreenshot(app)
+        cover.tap()
+        cover.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.1, dy: 0.97)))
+        Thread.sleep(forTimeInterval: 1)
+        let low = cover.frame.midY
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.buttons["目录"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertLessThan(cover.frame.maxY, app.buttons["目录"].frame.minY)
+        attachScreenshot(app)
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(cover.frame.midY, low, accuracy: 2)
+        cover.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.9)))
+        close.tap()
     }
 
     func testListenCapsuleInEveryReadingMode() throws {

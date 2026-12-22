@@ -104,6 +104,31 @@ struct DialogueScriptTests {
         #expect(DialogueScript(text: text, aliases: aliases).voiceHints.isEmpty)
     }
 
+    @Test func thoughtsAndHalfSentencesAreNotCharacters() {
+        let text = """
+        心中暗道：“不好。”
+        心中默念：“一定要快。”
+        心想：“算了。”
+        “等等！”话没说完，门开了。
+        口中说道：“请进。”
+        """
+        #expect(roles(text).allSatisfy { $0 == .dialogue })
+        #expect(roles(text).count == 5)
+        let named = """
+        林晚心中暗道：“不好。”
+
+        林晚心中默念：“快一点。”
+
+        林晚心道：“他来了。”
+
+        林晚话没说完：“你……”
+
+        林默说道：“走吧。”
+        """
+        #expect(roles(named, names: ["林晚"]) == Array(repeating: .named("林晚"), count: 4) + [.named("林默")])
+        #expect(DialogueScript.isPhrase("心中暗") && DialogueScript.isPhrase("话没") && !DialogueScript.isPhrase("心怡"))
+    }
+
     @Test func inlineQuotationsMetadataAndTitlesStayInNarration() {
         let text = """
         第十二章：“局外人”

@@ -76,7 +76,10 @@ struct ReaderView: View {
     @State private var isAutoReading = false
     @State private var showsReaderMenu = false
     @State private var bottomChromeHeight: CGFloat = 0
+    @State private var topChromeHeight: CGFloat = 0
     @State private var foldsListenCapsule = false
+    @State private var speechViewport = ReaderSpeechViewport()
+    @State private var speechPagePosition: Int?
     @State private var followsSystemBrightness = true
     @State private var readerBrightness = 0.5
     @State private var brightnessBeforeReading = 0.5
@@ -777,14 +780,28 @@ struct ReaderView: View {
             .onChange(of: speech.isSpeaking) { _ in updateIdleTimer() }
             .onChange(of: readAloudWakeLock) { _ in updateIdleTimer() }
             .onChange(of: speech.castPosition) { offset in
-                guard let offset, speech.hasActivePlayback else { return }
-                let chapter = model.chapterLoadGeneration
-                readerJumpPosition = nil
-                DispatchQueue.main.async {
-                    guard chapter == model.chapterLoadGeneration, speech.castPosition == offset else { return }
-                    readerJumpPosition = offset
+                speechPagePosition = offset
+            }
+            .task(id: spokenRange) { await turnPagesWithinSentence() }
+    }
+
+    /// A sentence can continue on the next page. Turn when the voice gets there, not when the sentence ends.
+    private func turnPagesWithinSentence() async {
+        guard pageAnimation != 3, let range = spokenRange else { return }
+        var position = range.location
+        while !Task.isCancelled {
+            if !readerPageRanges.isEmpty {
+                guard let edge = readerPageRanges.lazy.map(NSMaxRange).first(where: { $0 > position }),
+                      edge < NSMaxRange(range) else { return }
+                let share = Double(edge - range.location) / Double(range.length)
+                if let left = speech.timeUntilSpoken(share), left <= 0.3 {
+                    position = edge
+                    speechPagePosition = edge
+                    continue
                 }
             }
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+        }
     }
 
     private var readerCanvas: some View {
@@ -798,7 +815,8 @@ struct ReaderView: View {
             // Keep the same UIKit reader alive while the window moves between displays.
             ZStack {
                 selectionDismissArea
-                readerContent(spreadGap: layout.spreadGap, confinesTurn: hinge?.active == true)
+                // A turn over the whole screen would cover the listening control on every page.
+                readerContent(spreadGap: layout.spreadGap, confinesTurn: hinge?.active == true || speech.hasActivePlayback)
                     .frame(width: layout.reading.width, height: layout.reading.height)
                     .position(x: layout.reading.midX, y: layout.reading.midY)
                 readerMenuDismissOverlay
@@ -812,6 +830,11 @@ struct ReaderView: View {
                 clearSettingError: { readerSettingSaveError = nil },
                 topChrome: {
                     readerTopChrome
+                        .background {
+                            GeometryReader { panel in
+                                Color.clear.task(id: panel.size.height) { topChromeHeight = panel.size.height }
+                            }
+                        }
                         .frame(width: layout.controls.width)
                         .offset(x: layout.controls.midX - proxy.size.width / 2)
                 },
@@ -826,11 +849,15 @@ struct ReaderView: View {
                         .offset(x: layout.controls.midX - proxy.size.width / 2)
                 }
             ))
-            .overlay(alignment: .bottomTrailing) {
-                listenCapsule
-                    .padding(.trailing, proxy.size.width - layout.controls.maxX + 14)
-                    .padding(.bottom, showsReaderMenu || layout.lowerPanel != nil ? bottomChromeHeight + 12 : 34)
-                    .animation(isEInkChrome ? nil : .easeOut(duration: 0.22), value: showsReaderMenu)
+            .overlay {
+                ReaderListenDock(
+                    leading: layout.controls.minX + 14,
+                    trailing: proxy.size.width - layout.controls.maxX + 14,
+                    top: showsReaderMenu ? topChromeHeight + 8 : 8,
+                    bottom: showsReaderMenu || layout.lowerPanel != nil ? bottomChromeHeight + 12 : 34,
+                    isEInk: isEInkChrome
+                ) { listenCapsule(side: $0) }
+                .animation(isEInkChrome ? nil : .easeOut(duration: 0.22), value: showsReaderMenu)
             }
         }
         .background {
@@ -1087,6 +1114,8 @@ struct ReaderView: View {
                 },
                 onPositionChanged: { index, position in
                     if index != model.currentIndex {
+                        // The voice keeps its chapter while the reader looks around.
+                        guard !speech.isSpeaking, !speech.awaitsContinuation else { return }
                         saveChapterBoundary()
                         guard model.updateContinuousPosition(chapter: index) else { return }
                         stopSpeechIfNeeded()
@@ -1260,7 +1289,6 @@ struct ReaderView: View {
                 saveChapterBoundary()
                 guard model.updateContinuousPosition(chapter: selection.chapterIndex) else { return }
                 readerPosition = position
-                readerJumpPosition = position
             }
             configureSpeech()
             clearSpeechTimers()
@@ -1455,6 +1483,9 @@ struct ReaderView: View {
             chapterPreview: model.pageTurnPreview,
             highlights: visibleHighlights,
             spokenRange: spokenRange,
+            speechPosition: speechPagePosition,
+            speakerCue: speech.speakerCue,
+            speechViewport: speechViewport,
             selection: textSelection,
             onSelectionChange: updateSelection
         )
@@ -1921,7 +1952,7 @@ struct ReaderView: View {
         if paused, !speech.isPaused { speech.togglePlaybackPause() }
     }
 
-    @ViewBuilder private var listenCapsule: some View {
+    @ViewBuilder private func listenCapsule(side: ReaderListenSide) -> some View {
         if !model.hasImageContent, speech.hasActivePlayback || showsReaderMenu {
             ReaderListenCapsule(
                 isActive: speech.hasActivePlayback,
@@ -1929,6 +1960,7 @@ struct ReaderView: View {
                 progress: speech.progress,
                 isNight: isNightChrome,
                 isEInk: isEInkChrome,
+                side: side,
                 isFolded: $foldsListenCapsule,
                 cover: BookCoverArtwork(title: book.name, author: book.author, remoteURL: book.displayCoverURL,
                                         source: model.imageSource, bookURL: book.bookUrl, width: 42, height: 58),
@@ -3987,12 +4019,14 @@ struct ReaderView: View {
         startConfiguredSpeech()
     }
 
-    private func startConfiguredSpeech(from position: Int? = nil) {
+    /// Without a position, playback starts at the first sentence which begins on screen.
+    private func startConfiguredSpeech(from position: Int? = nil, within visible: NSRange? = nil) {
         guard !model.hasImageContent, !model.content.isEmpty else {
             stopSpeechIfNeeded()
             return
         }
-        let startPosition = position ?? readerPosition
+        let visible = position == nil && pageAnimation == 3 ? speechViewport.visibleText?(model.currentIndex) : visible
+        let startPosition = position ?? visible?.location ?? readerPosition
         let generation = model.chapterLoadGeneration
         let chapter = model.currentIndex
         let content = model.content
@@ -4010,7 +4044,7 @@ struct ReaderView: View {
                     stopSpeechIfNeeded()
                     return
                 }
-                speech.continueWhenReady { startConfiguredSpeech(from: startPosition) }
+                speech.continueWhenReady { startConfiguredSpeech(from: startPosition, within: visible) }
             }
             return
         }
@@ -4021,13 +4055,19 @@ struct ReaderView: View {
             }
             continueSpeechToNextChapter()
         }
-        if cast.profile.enabled {
-            speech.speakCast(cast.parts(range: nil, startAt: startPosition), from: startPosition)
-            return
+        let castEnabled = cast.profile.enabled, voice = zhLLVoice
+        func parts(startAt offset: Int) -> [CastPart] {
+            castEnabled ? cast.parts(range: nil, startAt: offset)
+                : ReaderCast.narration(of: content, voice: voice, range: nil, startAt: offset)
         }
-        let offset = position ?? model.paragraphID(at: startPosition) ?? 0
-        speech.speakCast(ReaderCast.narration(of: content, voice: zhLLVoice, range: nil, startAt: offset),
-                         from: offset, namesSpeakers: false)
+        if let visible {
+            let whole = parts(startAt: 0)
+            if let opening = ReaderCast.firstSentence(of: whole, startingIn: visible) {
+                speech.speakCast(whole, from: opening, namesSpeakers: castEnabled)
+                return
+            }
+        }
+        speech.speakCast(parts(startAt: startPosition), from: startPosition, namesSpeakers: castEnabled)
     }
 
     private func continueSpeechToNextChapter() {
@@ -4053,6 +4093,19 @@ struct ReaderView: View {
         speechChapterLoad?.task.cancel()
         saveChapterBoundary()
         readerJumpPosition = nil
+        if pageAnimation == 3, model.scrollChapters.contains(where: { $0.id == next && $0.error == nil && !$0.content.isEmpty }),
+           model.updateContinuousPosition(chapter: next) {
+            // The next chapter is already below this one, so the page only scrolls on.
+            readerPosition = 0
+            saveProgress()
+            speech.continueWhenReady {
+                guard next == model.currentIndex else { return }
+                configureSpeech()
+                startConfiguredSpeech(from: 0)
+            }
+            return
+        }
+        if pageAnimation != 3 { speechViewport.prepareChapterTurn?(direction) }
         model.select(index: next)
         readerPosition = model.requestedPosition
         let generation = model.chapterLoadGeneration
