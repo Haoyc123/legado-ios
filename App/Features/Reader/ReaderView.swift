@@ -104,9 +104,6 @@ struct ReaderView: View {
     @State private var readerPageRanges: [NSRange] = []
     @AppStorage("readerPageLayoutMode") private var pageLayoutMode = ReaderPageLayoutMode.automatic
     @State private var readerViewport = ReaderViewport(size: .zero, gap: nil)
-    @State private var speechPageRanges: [NSRange] = []
-    @State private var speechPageIndex = 0
-    @State private var pendingPageSpeechPosition: Int?
     @State private var currentPage = 1
     @State private var totalPages = 1
     @State private var readerRenderRevision = 0
@@ -118,7 +115,6 @@ struct ReaderView: View {
     @State private var pendingEPUBProgression: Double?
     @State private var progressSaveTask: Task<Void, Never>?
     @State private var progressSaveGeneration = 0
-    @State private var speechStartGeneration = 0
     @State private var speechChaptersRemaining = 0
     @State private var isSavingBookmark = false
     @State private var bookmarksToRemove: [Bookmark]?
@@ -164,14 +160,10 @@ struct ReaderView: View {
     @AppStorage("autoReadSpeed") private var autoReadSpeed = 10
     @AppStorage("zhLLTtsVoice") private var zhLLVoice = ZhLLVoice.narrator
     @AppStorage(SpeechPacing.Field.speed.rawValue) private var speechSpeed = SpeechPacing().speed
-    @AppStorage("readAloudByPage") private var readAloudByPage = false
     @AppStorage("readAloudWakeLock") private var readAloudWakeLock = false
-    @AppStorage("ignoreAudioFocus") private var ignoreAudioFocus = false
-    @AppStorage("pauseReadAloudWhilePhoneCalls") private var pauseReadAloudWhilePhoneCalls = false
-    @AppStorage("ttsResumeAfterInterruption") private var ttsResumeAfterInterruption = true
-    @AppStorage("mediaButtonPerNext") private var mediaButtonPerNext = false
-    @AppStorage("ttsTimer") private var ttsTimer = 0
-    @AppStorage("ttsChapterTimer") private var ttsChapterTimer = 0
+    /// The choices of the running timer, which ends with this playback.
+    @State private var ttsTimer = 0
+    @State private var ttsChapterTimer = 0
     @AppStorage("readerFullJustify") private var fullJustify = true
     @AppStorage("readerKeepScreenOn") private var keepScreenOn = false
     @AppStorage("readerHideHomeIndicator") private var hideHomeIndicator = false
@@ -306,7 +298,6 @@ struct ReaderView: View {
                            restoresSavedLocation: sessionEPUBMode == nil) { chapterIndex, progression, autoStartSpeech in
                 pendingEPUBProgression = progression
                 startsSpeechFromEPUB = autoStartSpeech
-                if autoStartSpeech { speechChaptersRemaining = ttsChapterTimer }
                 model.select(index: chapterIndex)
                 sessionEPUBMode = .text
             }
@@ -428,7 +419,7 @@ struct ReaderView: View {
                 cast: cast, book: model.book.name, chapter: castChapter, content: model.content,
                 currentOffset: castEdit?.offset,
                 onClose: { closeCastSettings(changed: $0) }
-            )
+            ) { speechPlaybackSettings(preview: $0) }
         case .clickActions: clickActionSettings
         case .editor: contentEditor
         }
@@ -577,7 +568,7 @@ struct ReaderView: View {
             model.replaceReadingRules(rules, at: readerPosition)
         }
         .onChange(of: chineseConverterType) { mode in
-            if speech.hasActivePlayback || pendingPageSpeechPosition != nil || startsSpeechFromEPUB {
+            if speech.hasActivePlayback || startsSpeechFromEPUB {
                 stopSpeechForContentChange()
             }
             readerJumpPosition = nil
@@ -680,7 +671,7 @@ struct ReaderView: View {
         } else if startsSpeechFromEPUB {
             startsSpeechFromEPUB = false
             configureSpeech()
-            startSpeechTimers()
+            clearSpeechTimers()
             startConfiguredSpeech()
         }
         // Keep progress writes ordered without holding up playback.
@@ -785,9 +776,8 @@ struct ReaderView: View {
         Color.clear
             .onChange(of: speech.isSpeaking) { _ in updateIdleTimer() }
             .onChange(of: readAloudWakeLock) { _ in updateIdleTimer() }
-            .onChange(of: readerViewport) { _ in resumePageSpeechAfterLayout() }
             .onChange(of: speech.castPosition) { offset in
-                guard let offset, !readAloudByPage, speech.hasActivePlayback else { return }
+                guard let offset, speech.hasActivePlayback else { return }
                 let chapter = model.chapterLoadGeneration
                 readerJumpPosition = nil
                 DispatchQueue.main.async {
@@ -795,19 +785,7 @@ struct ReaderView: View {
                     readerJumpPosition = offset
                 }
             }
-            .onChange(of: readAloudByPage) { _ in
-                restartSpeechAfterReaderLayoutChange()
-            }
-            .onChange(of: ttsTimer) { minutes in
-                guard speech.hasActivePlayback || pendingPageSpeechPosition != nil else { return }
-                speech.setSleepTimer(minutes: minutes)
-            }
-            .onChange(of: ttsChapterTimer) { chapters in
-                guard speech.hasActivePlayback || pendingPageSpeechPosition != nil else { return }
-                speechChaptersRemaining = chapters
-            }
     }
-
 
     private var readerCanvas: some View {
         GeometryReader { proxy in
@@ -1285,7 +1263,7 @@ struct ReaderView: View {
                 readerJumpPosition = position
             }
             configureSpeech()
-            startSpeechTimers()
+            clearSpeechTimers()
             startConfiguredSpeech(from: position)
         }
     }
@@ -1837,10 +1815,7 @@ struct ReaderView: View {
         return Menu {
             if active {
                 Button("关闭定时", role: .destructive) {
-                    ttsTimer = 0
-                    ttsChapterTimer = 0
-                    speechChaptersRemaining = 0
-                    speech.setSleepTimer(minutes: 0)
+                    clearSpeechTimers()
                 }
                 Divider()
             }
@@ -1905,30 +1880,43 @@ struct ReaderView: View {
 
     private func speedLabel(_ speed: Double) -> String { String(format: "%.1fx", speed) }
 
+    /// `nil` reads with the cast of the book, otherwise one voice reads everything.
+    private var listenVoice: Binding<ZhLLVoice?> {
+        Binding(get: { cast.profile.enabled ? nil : zhLLVoice }, set: { voice in
+            cast.setEnabled(voice == nil)
+            if let voice { zhLLVoice = voice }
+            applyVoice()
+        })
+    }
+
     private var speechVoiceMenu: some View {
         Menu {
-            if !cast.profile.enabled {
-                Picker("音色", selection: $zhLLVoice) {
-                    ForEach(ZhLLVoice.allCases) { Text($0.name).tag($0) }
-                }
+            Picker("朗读方式", selection: listenVoice) {
+                Label("多人朗读", systemImage: "person.2.fill").tag(ZhLLVoice?.none)
             }
-            Button(cast.profile.enabled ? "调整角色与音色" : "多人朗读", systemImage: "person.2.fill", action: openCastSettings)
-                .disabled(castLoad != nil || speech.awaitsContinuation)
+            .pickerStyle(.inline)
+            Picker("单人音色", selection: listenVoice) {
+                ForEach(ZhLLVoice.castingOrder) { Label($0.name, systemImage: $0.symbol).tag(Optional($0)) }
+            }
+            .pickerStyle(.inline)
+            Section {
+                Button("朗读设置", systemImage: "gearshape.fill", action: openCastSettings)
+            }
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Color.primary)
                 .readerListenItem(drawnWidth: 17)
         }
-        .onChange(of: zhLLVoice) { _ in applyVoice() }
+        .readerFixedMenuOrder()
+        .disabled(castLoad != nil || speech.awaitsContinuation)
         .accessibilityLabel("音色")
         .accessibilityIdentifier("reader.listen.voice")
     }
 
     private func applyVoice() {
-        guard speech.hasActivePlayback, !cast.profile.enabled, let position = speech.castPosition else { return }
+        guard speech.hasActivePlayback, let position = speech.castPosition else { return }
         let paused = speech.isPaused
-        speechStartGeneration &+= 1
         speech.restartWhenReady { startConfiguredSpeech(from: position) }
         if paused, !speech.isPaused { speech.togglePlaybackPause() }
     }
@@ -3393,6 +3381,15 @@ struct ReaderView: View {
             .map(ReaderTapZone.normalized)
     }
 
+    @ViewBuilder private func speechPlaybackSettings(preview: ReaderSpeechController) -> some View {
+        Section { Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock) }
+        if speechInstallation.isInstalled {
+            ZhLLPacingSections(preview: preview)
+        } else {
+            Section("离线语音") { OfflineSpeechModelControls(installation: speechInstallation) }
+        }
+    }
+
     private var clickActionSettings: some View {
         ReaderClickActionsSheet { activeSheet = nil }
     }
@@ -3504,54 +3501,14 @@ struct ReaderView: View {
                 Section("朗读") {
                     Button(action: openCastSettings) {
                         HStack {
-                            Label("多人朗读", systemImage: "person.2.fill")
+                            Text("朗读设置").foregroundStyle(Color.primary)
                             Spacer()
-                            Text(cast.profile.enabled ? "已开启" : "未开启").foregroundStyle(.secondary)
+                            Text(cast.profile.enabled ? "多人朗读" : zhLLVoice.name).foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .accessibilityIdentifier("reader.cast")
                     .disabled(castLoad != nil || speech.awaitsContinuation)
-                    if speechInstallation.isInstalled {
-                        ZhLLVoicePicker(selection: $zhLLVoice)
-                        NavigationLink("语速和停顿") { ZhLLPacingView().onDisappear { speech.reloadPacing() } }
-                    } else {
-                        OfflineSpeechModelControls(installation: speechInstallation)
-                    }
-                    Toggle("按页朗读", isOn: $readAloudByPage)
-                    Toggle("朗读时保持亮屏", isOn: $readAloudWakeLock)
-                    Toggle("导航/提示中断后自动续播", isOn: $ttsResumeAfterInterruption)
-                    Toggle("忽略音频焦点", isOn: $ignoreAudioFocus)
-                    Toggle("忽略焦点时仍在来电时暂停", isOn: $pauseReadAloudWhilePhoneCalls)
-                        .disabled(!ignoreAudioFocus)
-                    Toggle("媒体上一首/下一首切换章节", isOn: $mediaButtonPerNext)
-                    Stepper("按时间定时：\(ttsTimer) 分钟", value: $ttsTimer, in: 0...180)
-                    Picker("按章节定时停止", selection: $ttsChapterTimer) {
-                        Text("关闭").tag(0)
-                        Text("读完本章停止").tag(1)
-                        Text("读完 2 章停止").tag(2)
-                        Text("读完 3 章停止").tag(3)
-                        Text("读完 5 章停止").tag(5)
-                        Text("读完 10 章停止").tag(10)
-                    }
-                    if speech.sleepTimerRemainingSeconds > 0 {
-                        let caption = ReaderSpeechController.formattedSleepTimerCaption(seconds: speech.sleepTimerRemainingSeconds)
-                        Text("本次朗读还剩 \(caption)\(speech.isPaused ? "（已暂停）" : "")")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else if ttsTimer > 0 && !speech.hasActivePlayback {
-                        Text("开始朗读后将在 \(ttsTimer) 分钟后自动停止")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    if speechChaptersRemaining > 0 {
-                        Text("将在读完剩余 \(speechChaptersRemaining) 章后自动停止")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    if let error = speech.errorMessage {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
                 }
 
                 Section("操作") {
@@ -3987,11 +3944,11 @@ struct ReaderView: View {
     }
 
     private func closeCastSettings(changed: Bool) {
+        speech.reloadPacing()
         guard let edit = castEdit else { return }
         castEdit = nil
         guard readerSessionActive, speech.hasActivePlayback else { return }
         if changed && model.hasLoadedCurrentChapter && edit.generation == model.chapterLoadGeneration {
-            speechStartGeneration &+= 1
             speech.restartWhenReady {
                 configureSpeech()
                 startConfiguredSpeech(from: edit.offset)
@@ -4004,9 +3961,7 @@ struct ReaderView: View {
         castLoad?.cancel()
         castLoad = nil
         castEdit = nil
-        speechStartGeneration &+= 1
         startsSpeechFromEPUB = false
-        pendingPageSpeechPosition = nil
         speech.onPlaybackUnitFinished = nil
         speech.stop()
         speechChaptersRemaining = 0
@@ -4017,16 +3972,6 @@ struct ReaderView: View {
         isAutoReading = false
     }
 
-    private func restartSpeechAfterReaderLayoutChange() {
-        readerPageRanges = []
-        guard model.hasLoadedCurrentChapter, speech.isSpeaking || speech.isPaused || pendingPageSpeechPosition != nil else { return }
-        speechStartGeneration &+= 1
-        speech.restartWhenReady {
-            configureSpeech()
-            startConfiguredSpeech()
-        }
-    }
-
     private func toggleSpeech() {
         isAutoReading = false
         if speech.isPaused {
@@ -4034,21 +3979,12 @@ struct ReaderView: View {
             return
         }
         configureSpeech()
-        if speech.isSpeaking || pendingPageSpeechPosition != nil {
+        if speech.isSpeaking {
             stopSpeechIfNeeded()
             return
         }
-        startSpeechTimers()
+        clearSpeechTimers()
         startConfiguredSpeech()
-    }
-
-    private func resumePageSpeechAfterLayout() {
-        guard let position = pendingPageSpeechPosition else { return }
-        if speech.isSpeaking || speech.isPaused {
-            speech.continueWhenReady { startConfiguredSpeech(from: position) }
-        } else {
-            startConfiguredSpeech(from: position)
-        }
     }
 
     private func startConfiguredSpeech(from position: Int? = nil) {
@@ -4057,10 +3993,8 @@ struct ReaderView: View {
             return
         }
         let startPosition = position ?? readerPosition
-        pendingPageSpeechPosition = nil
         let generation = model.chapterLoadGeneration
         let chapter = model.currentIndex
-        let byPage = readAloudByPage
         let content = model.content
         cast.open(model.book)
         if cast.profile.enabled && !cast.isPrepared(content: content, chapter: castChapter) {
@@ -4085,22 +4019,7 @@ struct ReaderView: View {
                 stopSpeechIfNeeded()
                 return
             }
-            if byPage { continueSpeechToNextPage() }
-            else { continueSpeechToNextChapter() }
-        }
-        if byPage {
-            // The next chapter can start before UIKit has laid out its pages.
-            speechPageRanges = position == nil && !readerPageRanges.isEmpty
-                ? readerPageRanges : readerTextConfiguration(spreadGap: readerViewport.gap).speechPageRanges(viewport: readerViewport.size)
-            guard !speechPageRanges.isEmpty else {
-                pendingPageSpeechPosition = startPosition
-                return
-            }
-            let pageIndex = speechPageRanges.firstIndex { startPosition < NSMaxRange($0) }
-                ?? max(speechPageRanges.count - 1, 0)
-            speechPageIndex = pageIndex
-            speakPage(at: pageIndex, from: startPosition)
-            return
+            continueSpeechToNextChapter()
         }
         if cast.profile.enabled {
             speech.speakCast(cast.parts(range: nil, startAt: startPosition), from: startPosition)
@@ -4109,61 +4028,6 @@ struct ReaderView: View {
         let offset = position ?? model.paragraphID(at: startPosition) ?? 0
         speech.speakCast(ReaderCast.narration(of: content, voice: zhLLVoice, range: nil, startAt: offset),
                          from: offset, namesSpeakers: false)
-    }
-
-    private func speakPage(at index: Int, from position: Int? = nil) {
-        guard speechPageRanges.indices.contains(index) else {
-            continueSpeechToNextChapter()
-            return
-        }
-        let range = speechPageRanges[index]
-        guard NSMaxRange(range) <= model.content.utf16.count else {
-            stopSpeechIfNeeded()
-            return
-        }
-        let start = min(max(position ?? range.location, range.location), NSMaxRange(range))
-        let pageRange = NSRange(location: start, length: max(NSMaxRange(range) - start, 0))
-        guard pageRange.length > 0 else {
-            continueSpeechToNextPage()
-            return
-        }
-        if cast.profile.enabled {
-            let parts = cast.parts(range: pageRange)
-            if parts.isEmpty { continueSpeechToNextPage(); return }
-            speech.speakCast(parts, from: start)
-            return
-        }
-        let parts = ReaderCast.narration(of: model.content, voice: zhLLVoice, range: pageRange)
-        if parts.isEmpty { continueSpeechToNextPage(); return }
-        speech.speakCast(parts, from: start, namesSpeakers: false)
-    }
-
-    private func continueSpeechToNextPage() {
-        guard readAloudByPage, speechPageRanges.indices.contains(speechPageIndex) else {
-            continueSpeechToNextChapter()
-            return
-        }
-        // Finish the current utterance before moving to the reflowed ranges.
-        // Reading from the new page start would repeat text after unfolding.
-        let nextPosition = NSMaxRange(speechPageRanges[speechPageIndex])
-        readerPosition = nextPosition
-        if !readerPageRanges.isEmpty, readerPageRanges.last.map(NSMaxRange) == model.content.utf16.count {
-            speechPageRanges = readerPageRanges
-        }
-        guard let nextPage = speechPageRanges.firstIndex(where: { NSMaxRange($0) > nextPosition }) else {
-            continueSpeechToNextChapter()
-            return
-        }
-        speechPageIndex = nextPage
-        let chapterGeneration = model.chapterLoadGeneration
-        let speechGeneration = speechStartGeneration
-        readerJumpPosition = nil
-        DispatchQueue.main.async {
-            guard chapterGeneration == model.chapterLoadGeneration, speechGeneration == speechStartGeneration,
-                  readAloudByPage, speech.hasActivePlayback, speechPageIndex == nextPage else { return }
-            readerJumpPosition = nextPosition
-        }
-        speakPage(at: nextPage, from: nextPosition)
     }
 
     private func continueSpeechToNextChapter() {
@@ -4187,7 +4051,6 @@ struct ReaderView: View {
         castLoad = nil
         speech.beginContinuation()
         speechChapterLoad?.task.cancel()
-        pendingPageSpeechPosition = nil
         saveChapterBoundary()
         readerJumpPosition = nil
         model.select(index: next)
@@ -4198,18 +4061,17 @@ struct ReaderView: View {
         })
     }
 
-    private func startSpeechTimers() {
-        speechChaptersRemaining = ttsChapterTimer
-        speech.setSleepTimer(minutes: ttsTimer)
+    private func clearSpeechTimers() {
+        ttsTimer = 0
+        ttsChapterTimer = 0
+        speechChaptersRemaining = 0
+        speech.setSleepTimer(minutes: 0)
     }
 
     private func configureSpeech() {
         speech.configure(
-            readByPage: readAloudByPage,
-            ignoresAudioFocus: ignoreAudioFocus,
-            pausesForPhoneCalls: pauseReadAloudWhilePhoneCalls,
-            resumeTransientInterruptions: ttsResumeAfterInterruption,
-            mediaButtonPerNext: mediaButtonPerNext,
+            readByPage: false,
+            mediaButtonPerNext: true,
             bookName: model.book.name,
             chapterTitle: model.title,
             author: model.book.author
@@ -4248,3 +4110,10 @@ private struct ReaderFailureTestLoader: ChapterContentLoading {
     }
 }
 #endif
+
+private extension View {
+    /// Menus which open upwards otherwise list their items from the bottom.
+    @ViewBuilder func readerFixedMenuOrder() -> some View {
+        if #available(iOS 16.0, *) { menuOrder(.fixed) } else { self }
+    }
+}

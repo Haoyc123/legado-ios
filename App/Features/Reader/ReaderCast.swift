@@ -24,7 +24,7 @@ struct CastPart: Sendable {
 
 struct ReaderCastProfile: Codable, Equatable {
     typealias Role = DialogueScript.Role
-    var enabled = false
+    var enabled = true
     // Read by versions which offered other engines, in case one is restored.
     var onlineVoices = false
     var offlineVoices: Bool? = true

@@ -48,57 +48,80 @@ struct ZhLLVoicePicker: View {
 }
 
 struct ZhLLPacingView: View {
-    @State private var pacing = SpeechPacing.stored()
     @StateObject private var preview = ReaderSpeechController(preview: true)
 
     var body: some View {
-        Form {
-            Section {
-                control("语速", .speed, step: 0.1)
-            } footer: {
-                Text("数值越小越慢，1 为模型原速。")
-            }
-            Section {
-                control("句末", .sentence, step: 0.1)
-                control("逗号", .comma, step: 0.05)
-                control("引出对白", .quotation, step: 0.1)
-                control("换人说话", .speaker, step: 0.1)
-                control("换段", .paragraph, step: 0.1)
-            } header: {
-                Text("停顿")
-            } footer: {
-                Text("换人和换段同时出现时取较长的停顿。逗号设为 0 时由模型自己停顿。")
-            }
-            Section {
-                Button(preview.hasActivePlayback ? "停止试听" : "试听",
-                       systemImage: preview.hasActivePlayback ? "stop.fill" : "play.fill", action: togglePreview)
-                if let message = preview.errorMessage {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                }
-                Button("恢复默认") { pacing = .init() }.disabled(pacing == .init())
-            }
+        Form { ZhLLPacingSections(preview: preview) }
+            .navigationTitle("语速和停顿")
+            .navigationBarTitleDisplayMode(.inline)
+            .onDisappear { preview.stop() }
+    }
+}
+
+/// The owner of the preview stops it when the form closes.
+struct ZhLLPacingSections: View {
+    @ObservedObject var preview: ReaderSpeechController
+    @State private var pacing = SpeechPacing.stored()
+
+    var body: some View {
+        Section {
+            control("语速", .speed)
+            control("句末停顿", .sentence)
+            control("逗号停顿", .comma)
+            control("对白停顿", .quotation)
+            control("段落停顿", .paragraph)
         }
-        .navigationTitle("语速和停顿")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: pacing) { value in
-            value.store()
-            preview.reloadPacing()
+        Section {
+            HStack(spacing: 12) {
+                action("恢复默认", icon: "arrow.counterclockwise") { update(.init()) }
+                    .disabled(pacing == .init())
+                action(preview.hasActivePlayback ? "停止试听" : "试听",
+                       icon: preview.hasActivePlayback ? "stop.fill" : "play.fill", perform: togglePreview)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        } footer: {
+            if let message = preview.errorMessage { Text(message) }
         }
-        .onDisappear { preview.stop() }
     }
 
-    private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
+    /// Two buttons share the row, so each needs its own style to keep its own taps.
+    private func action(_ title: String, icon: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: 8) {
+                Image(systemName: icon).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+                Text(title)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ZhLLActionStyle())
+    }
+
+    private func update(_ value: SpeechPacing) {
+        pacing = value
+        value.store()
+        preview.reloadPacing()
+    }
+
+    private func control(_ title: String, _ field: SpeechPacing.Field) -> some View {
         let value = pacing[keyPath: field.path]
-        return Stepper("\(title)：\(String(format: field == .speed ? "%.1f" : "%.2f", value))\(field == .speed ? "" : " 秒")", value: Binding(
+        return Stepper("\(title)：\(String(format: "%.1f", value))\(field == .speed ? "" : " 秒")", value: Binding(
             get: { value },
             // Repeated steps would otherwise drift away from round values.
-            set: { pacing[keyPath: field.path] = ($0 * 100).rounded() / 100 }
-        ), in: field.range, step: step)
+            set: {
+                var next = pacing
+                next[keyPath: field.path] = ($0 * 10).rounded() / 10
+                update(next)
+            }
+        ), in: field.range, step: 0.1)
         .accessibilityIdentifier("pacing.\(field.rawValue)")
     }
 
     private func togglePreview() {
         if preview.hasActivePlayback { preview.stop(); return }
+        preview.reloadPacing()
         let lines: [(DialogueScript.Role, ZhLLVoice, String, Bool)] = [
             (.narration, .bazong, "小船靠岸时，天刚刚亮。", false),
             (.narration, .bazong, "林秋回过头，轻声问：", false),
@@ -110,6 +133,16 @@ struct ZhLLPacingView: View {
             CastPart(line: .init(text: line.2, role: line.0, offset: index, startsParagraph: line.3),
                      voice: line.1)
         }, from: 0, continues: false)
+    }
+}
+
+private struct ZhLLActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? Color.primary : Color.secondary.opacity(0.6))
+            .opacity(configuration.isPressed ? 0.5 : 1)
     }
 }
 

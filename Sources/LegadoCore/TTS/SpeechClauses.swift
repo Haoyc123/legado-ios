@@ -6,10 +6,9 @@ struct SpeechPacing: Equatable, Sendable {
     var speed = 0.8
     var sentence = 0.6
     /// Zero leaves commas to the model instead of reading the parts separately.
-    var comma = 0.25
+    var comma = 0.3
     /// Between “她问：” and the words it introduces.
     var quotation = 0.4
-    var speaker = 0.7
     var paragraph = 0.9
 
     enum Field: String, CaseIterable {
@@ -17,7 +16,6 @@ struct SpeechPacing: Equatable, Sendable {
         case sentence = "zhLLSentencePause"
         case comma = "zhLLCommaPause"
         case quotation = "zhLLQuotationPause"
-        case speaker = "zhLLSpeakerPause"
         case paragraph = "zhLLParagraphPause"
 
         var path: WritableKeyPath<SpeechPacing, Double> {
@@ -26,7 +24,6 @@ struct SpeechPacing: Equatable, Sendable {
             case .sentence: \.sentence
             case .comma: \.comma
             case .quotation: \.quotation
-            case .speaker: \.speaker
             case .paragraph: \.paragraph
             }
         }
@@ -38,9 +35,9 @@ struct SpeechPacing: Equatable, Sendable {
         var pacing = Self()
         for field in Field.allCases {
             guard let value = (defaults.object(forKey: field.rawValue) as? NSNumber)?.doubleValue, value.isFinite else { continue }
-            pacing[keyPath: field.path] = min(max(value, field.range.lowerBound), field.range.upperBound)
-            // Speeds have one decimal. A former 0.85 becomes the slower 0.8.
-            if field == .speed { pacing.speed = (pacing.speed * 10).rounded(.toNearestOrEven) / 10 }
+            let clamped = min(max(value, field.range.lowerBound), field.range.upperBound)
+            // Values have one decimal. A former speed of 0.85 becomes the slower 0.8, a rest of 0.25 the longer 0.3.
+            pacing[keyPath: field.path] = (clamped * 10).rounded(field == .speed ? .toNearestOrEven : .toNearestOrAwayFromZero) / 10
         }
         return pacing
     }
@@ -53,14 +50,14 @@ struct SpeechPacing: Equatable, Sendable {
     /// own rest although the speaker changes; otherwise the longest one applies.
     func pause(after clause: String, before next: String?, changesSpeaker: Bool = false, startsParagraph: Bool = false) -> TimeInterval {
         let ending = SpeechClauses.ending(of: clause)
-        if startsParagraph { return max(paragraph, sentence, changesSpeaker ? speaker : 0) }
+        if startsParagraph { return max(paragraph, sentence) }
         if ending != .sentence, !SpeechClauses.closesQuotation(clause), let next, SpeechClauses.opensQuotation(next) {
             return quotation
         }
         // Without a mark before the end, a page break has cut the sentence.
         let isUnfinished = ending == .comma || (ending == .none && next == nil)
         let rest = isUnfinished ? (comma > 0 ? comma : min(sentence, 0.3)) : sentence
-        return changesSpeaker ? max(rest, speaker) : rest
+        return changesSpeaker ? max(rest, sentence) : rest
     }
 }
 

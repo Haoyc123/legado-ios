@@ -51,6 +51,12 @@ struct CastAvatar: View {
     }
 }
 
+private struct CastVoiceLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) { configuration.icon.font(.caption).frame(width: 16); configuration.title.lineLimit(1) }
+    }
+}
+
 private struct CastWaveform: View {
     var body: some View {
         Canvas { context, size in
@@ -100,7 +106,7 @@ private struct CastBookHeader: View {
     }
 }
 
-struct ReaderCastSettings: View {
+struct ReaderCastSettings<Playback: View>: View {
     typealias Role = DialogueScript.Role
     @ObservedObject var cast: ReaderCast
     let book: String
@@ -108,18 +114,14 @@ struct ReaderCastSettings: View {
     let content: String
     let currentOffset: Int?
     let onClose: (Bool) -> Void
+    @ViewBuilder let playback: (ReaderSpeechController) -> Playback
     @StateObject private var sample = ReaderSpeechController(preview: true)
     @State private var initial: ReaderCastProfile?
     @State private var adding = false
     @State private var entry = ""
-    @State private var tab = 0
+    @State private var page = 0
     @State private var preparing = false
     @State private var refresh = 0
-    @State private var unresolvedOnly = false
-    @State private var suggestions: [Int: String] = [:]
-    @State private var request: Task<Void, Never>?
-    @State private var message: String?
-    @State private var showHelp = false
     @State private var search = ""
     @State private var previewCue: Int?
     @State private var counts: [Role: Int] = [:]
@@ -142,70 +144,39 @@ struct ReaderCastSettings: View {
 
     var body: some View {
         ReadingNavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    CastBookHeader(book: book, summary: summary, enabled: Binding(
-                        get: { cast.profile.enabled }, set: { cast.setEnabled($0) }
-                    ))
-                    .padding(.top, 12).padding(.bottom, 6)
-                    if cast.profile.enabled {
-                        Section {
-                            if preparing {
-                                ProgressView().frame(maxWidth: .infinity).padding()
-                            } else if tab == 0 {
-                                casting
-                            } else if let script = cast.script {
-                                review(script)
-                            }
-                        } header: { tabs }
-                    } else {
-                        introduction
-                    }
-                }
-                .frame(maxWidth: 640)
-                .padding(.horizontal, 16).padding(.bottom, 30)
-                .frame(maxWidth: .infinity)
+            Group {
+                if page == 0 { castPage } else { Form { playback(sample) } }
             }
-            .background(CastStyle.paper.ignoresSafeArea())
-            .navigationTitle("多人朗读")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("朗读设置")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button { showHelp = true } label: {
-                        Image(systemName: "questionmark.circle").accessibilityLabel("多人朗读帮助")
+                ToolbarItem(placement: .principal) {
+                    Picker("朗读设置", selection: $page) {
+                        Text("多人朗读").tag(0)
+                        Text("播放设置").tag(1)
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 208)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }.font(.body.weight(.semibold))
                 }
             }
-            .alert("多人朗读", isPresented: $showHelp) {
-                Button("知道了", role: .cancel) {}
-            } message: {
-                Text("角色和音色按书保存在本机。轻点角色换声或设置别名，点播放键试听。在「本章台词」中点说话人可改正归属。\n\n声音在本机合成，书籍正文留在设备上。")
-            }
         }
-        .tint(CastStyle.tint)
+        .tint(page == 0 ? CastStyle.tint : ReadingTheme.accent)
         .onAppear {
             if initial == nil { initial = cast.profile }
         }
         .onDisappear {
             sample.stop()
-            request?.cancel()
             onClose(initial != cast.profile)
         }
-        .onChange(of: tab) { _ in sample.stop(); entering = false }
+        .onChange(of: page) { _ in sample.stop(); entering = false }
         .onChange(of: cast.overrides) { _ in recount() }
         .task(id: "\(cast.profile.enabled)-\(refresh)") {
             sample.stop()
-            request?.cancel()
-            request = nil
-            suggestions = [:]
-            message = nil
             preparing = cast.profile.enabled
             guard cast.profile.enabled else {
-                tab = 0
-                unresolvedOnly = false
                 return
             }
             _ = await cast.prepare(content: content, chapter: chapter)
@@ -215,27 +186,37 @@ struct ReaderCastSettings: View {
         }
     }
 
+    private var castPage: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                CastBookHeader(book: book, summary: summary, enabled: Binding(
+                    get: { cast.profile.enabled }, set: { cast.setEnabled($0) }
+                ))
+                .padding(.top, 12).padding(.bottom, 18)
+                if let message = sample.errorMessage, cast.profile.enabled {
+                    Text(message).foregroundStyle(CastStyle.muted).font(.footnote).padding(.bottom, 8)
+                }
+                if !cast.profile.enabled {
+                    introduction
+                } else if preparing {
+                    ProgressView().frame(maxWidth: .infinity).padding()
+                } else {
+                    casting
+                }
+            }
+            .frame(maxWidth: 640)
+            .padding(.horizontal, 16).padding(.bottom, 30)
+            .frame(maxWidth: .infinity)
+        }
+        .background(CastStyle.paper.ignoresSafeArea())
+    }
+
     private func recount() {
         let edits = cast.overrides
         counts = (cast.script?.cues ?? []).reduce(into: [:]) { result, cue in
             result[edits[cue.id] ?? cue.role, default: 0] += 1
         }
     }
-
-    private var tabs: some View {
-        VStack(spacing: 0) {
-            Picker("分角色朗读", selection: $tab) {
-                Text("角色与音色").tag(0)
-                Text("本章台词").tag(1)
-            }
-            .pickerStyle(.segmented)
-            .padding(.vertical, 12)
-            if let message = sample.errorMessage {
-                Text(message).foregroundStyle(CastStyle.muted).font(.footnote).padding(.bottom, 8)
-            }
-        }.background(CastStyle.paper)
-    }
-
 
     private var introduction: some View {
         let lines = [
@@ -377,7 +358,7 @@ struct ReaderCastSettings: View {
                                 Text("\(count) 句").font(.caption).foregroundStyle(CastStyle.muted)
                             }
                         }
-                        Text(voice.name).lineLimit(2)
+                        Label(voice.name, systemImage: voice.symbol).labelStyle(CastVoiceLabelStyle())
                             .font(.subheadline).foregroundStyle(CastStyle.muted)
                     }
                     Spacer(minLength: 0)
@@ -452,55 +433,6 @@ struct ReaderCastSettings: View {
         sample.speakCast(lines.map { CastPart(line: $0, voice: voice) }, from: 0, continues: false)
     }
 
-    @ViewBuilder private func review(_ script: DialogueScript) -> some View {
-        let unresolved = script.cues.filter { $0.role == .dialogue && cast.overrides[$0.id] == nil }
-        let cues = unresolvedOnly ? unresolved : script.cues
-        HStack {
-            Text("共 \(script.cues.count) 句").font(.headline)
-            Spacer(minLength: 4)
-            Button { unresolvedOnly.toggle() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: unresolvedOnly ? "checkmark.circle.fill" : "line.3.horizontal.decrease.circle")
-                    Text("只看未识别 · \(unresolved.count)")
-                }.font(.subheadline.weight(.medium))
-                    .foregroundStyle(unresolvedOnly ? CastStyle.tint : CastStyle.muted)
-                    .frame(minHeight: 42)
-            }
-            .accessibilityAddTraits(unresolvedOnly ? .isSelected : [])
-        }.padding(.horizontal, 3)
-        if OnDeviceSpeaker.isAvailable && !cast.profile.characters.isEmpty && (!unresolved.isEmpty || request != nil) {
-            VStack(alignment: .leading, spacing: 8) {
-                if let request {
-                    HStack {
-                        ProgressView("正在判断对白")
-                        Spacer()
-                        Button("取消") { request.cancel(); self.request = nil }
-                    }
-                } else {
-                    Button { analyze(script) } label: {
-                        Label("用本机模型识别说话人", systemImage: "sparkles")
-                    }.foregroundStyle(CastStyle.tint)
-                }
-                Text(message ?? "每次最多分析 24 句，逐句确认后保存。")
-                    .font(.footnote).foregroundStyle(CastStyle.muted)
-            }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(CastStyle.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
-                .padding(.bottom, 12)
-        }
-        if cues.isEmpty {
-            Label(unresolvedOnly ? "没有待确认的对白" : "本章暂无台词", systemImage: "checkmark.circle")
-                .foregroundStyle(CastStyle.muted).padding(.vertical, 28)
-                .frame(maxWidth: .infinity)
-        }
-        LazyVStack(spacing: 0) {
-            ForEach(cues) { cue in
-                cueRow(cue, script: script, compact: false)
-                if cue.id != cues.last?.id { Divider().padding(.horizontal, 16) }
-            }
-        }
-        .background(ReadingTheme.surface, in: RoundedRectangle(cornerRadius: 18))
-    }
-
     private func cueRow(_ cue: DialogueScript.Cue, script: DialogueScript, compact: Bool) -> some View {
         let role = cast.overrides[cue.id] ?? cue.role
         let color = CastStyle.color(role)
@@ -513,7 +445,6 @@ struct ReaderCastSettings: View {
                     ForEach(cast.roles, id: \.self) { choice in
                         Button(choice.label) {
                             sample.stop()
-                            suggestions[cue.id] = nil
                             cast.correct(choice, for: cue)
                         }
                     }
@@ -543,39 +474,9 @@ struct ReaderCastSettings: View {
                 .foregroundStyle(role == .narration ? CastStyle.muted : Color.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 1).padding(.trailing, 6)
-            if let name = suggestions[cue.id], cast.overrides[cue.id] == nil {
-                Button("采纳建议 · \(name)") {
-                    sample.stop()
-                    cast.correct(.named(name), for: cue)
-                    suggestions[cue.id] = nil
-                }
-                .buttonStyle(.bordered).controlSize(.small).padding(.top, 8)
-            }
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.top, 5).padding(.bottom, 16)
         .background(color.opacity(playing ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 14))
-    }
-
-    private func analyze(_ script: DialogueScript) {
-        suggestions = [:]
-        message = nil
-        let names = cast.roles.compactMap { role -> String? in
-            if case .named(let name) = role { return name }
-            return nil
-        }
-        let excluded = Set(cast.overrides.keys)
-        request = Task {
-            do {
-                let result = try await OnDeviceSpeaker.suggestions(script: script, names: names, excluding: excluded)
-                guard !Task.isCancelled else { return }
-                suggestions = result
-                message = result.isEmpty ? "没有可确认的新建议。" : "有 \(result.count) 条建议，请在下方核对。"
-            } catch {
-                guard !Task.isCancelled else { return }
-                message = "设备模型暂时无法判断，仍可手动指定角色。"
-            }
-            request = nil
-        }
     }
 }
 
@@ -685,6 +586,7 @@ private struct CastVoiceEditor: View {
                 HStack(spacing: 12) {
                     Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(checked ? CastStyle.tint : Color.secondary.opacity(0.5))
+                    Image(systemName: voice.symbol).frame(width: 24).foregroundStyle(checked ? CastStyle.tint : CastStyle.muted)
                     Text(voice.name).font(.body.weight(checked ? .semibold : .regular))
                     Spacer(minLength: 0)
                 }
