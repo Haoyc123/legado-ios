@@ -132,9 +132,10 @@ struct DiscoverCheckState: Codable, Equatable, Sendable {
 @MainActor
 final class DiscoverCheckModel: ObservableObject {
     struct Limits: Sendable {
-        var total = 8
+        /// iPhone 13 Pro Max 实测 246 个书源：12 个（脚本 6 个）45 秒，8 个（脚本 4 个）103 秒，结果逐个相同，内存余 2.7 GB 以上。
+        var total = 12
         /// 旧「测试书源」限 1 个是为了省内存（500 多个书源时闪退过），不是脚本不能并行：每个线程有自己的脚本引擎。
-        var scripted = 4
+        var scripted = 6
         var webView = 2
         var retryTotal = 3
         var secondsPerSource: Double = 45
