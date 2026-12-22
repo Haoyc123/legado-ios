@@ -25,7 +25,12 @@ struct DiscoverLoader: DiscoverLoading {
 
     func books(of source: BookSource, column: DiscoverColumn, page: Int, infoMap: [String: String]) async -> (books: [SearchBook], error: String?) {
         let outcome = await service.explore(source: source, kind: column.kind, page: page, infoMap: infoMap)
-        return (outcome.books, outcome.diagnostics.first { $0.severity == .error }?.message)
+        let books = outcome.books.map { book in
+            var book = book
+            book.author = DiscoverBookText.author(book.author)
+            return book
+        }
+        return (books, outcome.diagnostics.first { $0.severity == .error }?.message)
     }
 }
 
@@ -62,7 +67,7 @@ final class DiscoverModel: ObservableObject {
     private let writer = DispatchQueue(label: "Legado.DiscoverCache", qos: .utility)
 
     init(loader: any DiscoverLoading = DiscoverLoader(), defaults: UserDefaults = .standard, directory: URL?,
-         initialShown: [String] = DiscoverBuiltIn.sources.map(\.id), now: @escaping () -> Date = Date.init) {
+         initialShown: [String] = DiscoverModel.defaultShown, now: @escaping () -> Date = Date.init) {
         self.loader = loader
         self.defaults = defaults
         self.directory = directory
@@ -73,6 +78,10 @@ final class DiscoverModel: ObservableObject {
     }
 
     // MARK: 显示哪些书源
+
+    /// 第一次打开时显示的：自带三个，加错层小说网、九霄中文网、三九九小说（书源库里有才显示）。
+    nonisolated static let defaultShown = DiscoverBuiltIn.sources.map(\.id)
+        + ["https://m.cuoceng.org/", "https://jiuxiaozw.com", "http://www.399xs.com/"]
 
     /// 自带的三个加上已启用的书源。
     static func candidates(_ library: [BookSource]) -> [BookSource] {

@@ -15,6 +15,8 @@ final class DiscoverCheckRunner: ObservableObject {
     /// 系统的「继续处理」任务（iOS 26 起），切后台后靠它继续，进度由系统显示。
     private var continued: BGTask?
     private var continuedID: String?
+    /// 这一段检测从什么时候开始、可用内存最低多少，结束时记进诊断日志。
+    private var measuring: (start: Date, completed: Int, lowestMemory: Int)?
 
     init(model: DiscoverCheckModel) {
         self.model = model
@@ -32,6 +34,12 @@ final class DiscoverCheckRunner: ObservableObject {
         }
         monitor.start(queue: DispatchQueue(label: "Legado.DiscoverNetwork"))
         resume()
+        // 从电脑上实测并行数用；书源里提到起点的不查。
+        if ProcessInfo.processInfo.arguments.contains("-uiAutomationDiscoverCheck") {
+            start(candidates().filter { source in
+                (try? JSONEncoder().encode(source)).map { !String(decoding: $0, as: UTF8.self).contains("qidian") } ?? false
+            })
+        }
     }
 
     // MARK: 用户操作
@@ -100,7 +108,22 @@ final class DiscoverCheckRunner: ObservableObject {
         assertion = .invalid
     }
 
+    private func measure() {
+        let memory = DiscoverCheckModel.availableMemory() ?? 0
+        if model.isRunning {
+            var measured = measuring ?? (Date(), model.state.run?.completed ?? 0, memory)
+            if memory > 0 { measured.lowestMemory = min(measured.lowestMemory, memory) }
+            measuring = measured
+        } else if let measured = measuring {
+            measuring = nil
+            let run = model.state.run
+            let progress = run.map { "停在 \($0.completed) / \($0.total)，这一段查了 \($0.completed - measured.completed) 个" } ?? "全部查完"
+            log("\(progress)，用时 \(Int(Date().timeIntervalSince(measured.start))) 秒，可用内存最低 \(measured.lowestMemory / 1_048_576) MB")
+        }
+    }
+
     private func checkChanged() {
+        measure()
         if !model.isRunning {
             endAssertion()
             finishContinuedTask(success: model.state.run == nil)

@@ -191,8 +191,15 @@ struct DiscoverBookText: Equatable, Sendable {
         latest = chapter.isEmpty ? nil : chapter
     }
 
+    /// 有的书源作者栏带着「作者：」。
+    static func author(_ value: String) -> String {
+        value.replacingOccurrences(of: #"^\s*作\s*者\s*[：:]\s*"#, with: "", options: .regularExpression)
+    }
+
     static func wordCount(_ value: String?) -> String? {
-        guard let value, let range = value.range(of: #"[0-9.,]+"#, options: .regularExpression),
+        // 「1055K」是文件大小，不是字数。
+        guard let value, value.range(of: #"[0-9]\s*[KkMm]"#, options: .regularExpression) == nil,
+              let range = value.range(of: #"[0-9.,]+"#, options: .regularExpression),
               let number = Double(value[range].replacingOccurrences(of: ",", with: "")), number > 0 else { return nil }
         let count = value.contains("万") ? number * 10_000 : number
         return count >= 10_000 ? "\(Int(count / 10_000))万字" : "\(Int(count))字"

@@ -42,7 +42,7 @@ struct LegadoApp: App {
             ? DiscoverRatings(fileURL: nil) { _ in nil }
             : DiscoverRatings(fileURL: caches.appendingPathComponent("ratings.json")))
         let check = demo ? DiscoverCheckModel(fileURL: nil, checker: DemoContent.Checker())
-            : DiscoverCheckModel(fileURL: support.appendingPathComponent("discover-check.json"))
+            : DiscoverCheckModel(fileURL: support.appendingPathComponent("discover-check.json"), limits: .saved())
         _discoverCheck = StateObject(wrappedValue: check)
         _discoverRunner = StateObject(wrappedValue: DiscoverCheckRunner(model: check))
     }
@@ -74,6 +74,14 @@ struct LegadoApp: App {
                        ProcessInfo.processInfo.arguments.indices.contains(index + 1),
                        let url = URL(string: ProcessInfo.processInfo.arguments[index + 1]) {
                         await sourceLibrary.handleDeepLink(url)
+                        // 从电脑上装书源用：只加没有的，不覆盖已有的。
+                        if ProcessInfo.processInfo.arguments.contains("-uiAutomationCommitImport"), let pending = sourceLibrary.pendingImport {
+                            let new = pending.items.map(\.id).filter { sourceLibrary.source(id: $0) == nil }
+                            if new.isEmpty { sourceLibrary.cancelPendingImport() } else {
+                                await sourceLibrary.commitPendingImport(selectedIDs: Set(new), keepOriginalName: true, keepOriginalGroup: true,
+                                                                        keepOriginalEnabled: true, customGroup: nil, addCustomGroup: false)
+                            }
+                        }
                         if ProcessInfo.processInfo.arguments.contains("-uiAutomation") {
                             sourceLibrary.notice = nil
                         }

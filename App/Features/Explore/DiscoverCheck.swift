@@ -139,6 +139,15 @@ final class DiscoverCheckModel: ObservableObject {
         var retryTotal = 3
         var secondsPerSource: Double = 45
         var minimumFreeMemory = 250 * 1_024 * 1_024
+
+        /// 启动参数 `-discover.scripted 6`、`-discover.parallel 12` 可临时换并行数，用来在真机上比快慢。
+        static func saved(_ defaults: UserDefaults = .standard) -> Limits {
+            var limits = Limits()
+            let scripted = defaults.integer(forKey: "discover.scripted"), total = defaults.integer(forKey: "discover.parallel")
+            if scripted > 0 { limits.scripted = scripted }
+            if total > 0 { limits.total = total }
+            return limits
+        }
     }
 
     @Published private(set) var state: DiscoverCheckState

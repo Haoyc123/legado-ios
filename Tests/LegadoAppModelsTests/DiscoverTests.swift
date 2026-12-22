@@ -38,6 +38,9 @@ struct DiscoverTests {
         #expect(text.heat == "111.9万热度")
         #expect(text.words == "954万字")
         #expect(DiscoverBookText.wordCount("155560") == "15万字")
+        #expect(DiscoverBookText.wordCount("1055K") == nil)
+        #expect(DiscoverBookText.author("作者：天蚕土豆") == "天蚕土豆")
+        #expect(DiscoverBookText.author("作者不详") == "作者不详")
         book.kind = "原创-言情-近代现代-爱情,完结"
         let jinjiang = DiscoverBookText(book)
         #expect(jinjiang.topic == "近代现代-爱情" && jinjiang.category == "近代现代" && jinjiang.status == "完结")
@@ -146,6 +149,14 @@ struct DiscoverTests {
     }
 
     // MARK: 首页
+
+    @Test func defaultShelfHasSixSourcesOnceTheyAreInTheLibrary() throws {
+        let model = DiscoverModel(loader: FakeLoader(), defaults: try scratchDefaults(), directory: nil)
+        let library = ["http://www.399xs.com/", "https://jiuxiaozw.com", "https://m.cuoceng.org/", "https://m.cuoceng.com/"]
+            .map { BookSource(bookSourceUrl: $0, bookSourceName: $0) }
+        #expect(model.shown(in: DiscoverModel.candidates(library)).map(\.id)
+            == DiscoverBuiltIn.sources.map(\.id) + ["https://m.cuoceng.org/", "https://jiuxiaozw.com", "http://www.399xs.com/"])
+    }
 
     @Test func shownSourcesKeepTheirOrderAndRespectDisabledOnes() throws {
         let defaults = try scratchDefaults()
