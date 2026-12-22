@@ -151,6 +151,13 @@ struct ReaderTextFragment {
                                    anchorRect: .zero, existingBookmark: bookmark)
     }
 
+    func isLastLine(_ rect: CGRect) -> Bool {
+        guard manager.numberOfGlyphs > 0 else { return false }
+        let last = manager.numberOfGlyphs - 1
+        guard manager.textContainer(forGlyphAt: last, effectiveRange: nil) === container else { return false }
+        return rect.midY > manager.lineFragmentRect(forGlyphAt: last, effectiveRange: nil).minY + origin.y
+    }
+
     func rectangles(for source: NSRange) -> [CGRect] {
         guard let storage = manager.textStorage, source.location >= 0, source.length > 0,
               source.location <= text.utf16.count - source.length else { return [] }
@@ -176,7 +183,8 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
     private let fill = CAShapeLayer()
     private let spoken = CAShapeLayer()
     private var spokenSentence: (chapter: Int, range: NSRange)?
-    private var spacingBelowLine: CGFloat = 0
+    private var lineSpacing = 0.0
+    private let speakerTag = ReaderSpeakerTag()
     private let handles = CAShapeLayer()
     private var start = CGPoint.zero
     private var end = CGPoint.zero
@@ -201,15 +209,41 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    static func spokenColor(_ configuration: ReaderTextView) -> UIColor {
+        UIColor(ReadingTheme.coral).withAlphaComponent(configuration.usesDarkPaper ? 0.30 : 0.20)
+    }
+
+    static func spokenPath(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> UIBezierPath {
+        let path = UIBezierPath()
+        for line in spokenLines(range, in: fragments, lineSpacing: lineSpacing) { path.append(UIBezierPath(roundedRect: line, cornerRadius: 4)) }
+        return path
+    }
+
+    /// The visible lines of a sentence, without the spacing below them.
+    private static func spokenLines(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> [CGRect] {
+        let spacingBelowLine = max(CGFloat(lineSpacing) - 3, 0)
+        return fragments.flatMap { fragment in
+            fragment.rectangles(for: range).map { line in
+                var line = line
+                // The last line of a chapter has no spacing below it, of which the others keep three points.
+                if fragment.isLastLine(line) { line.size.height += min(max(CGFloat(lineSpacing), 0), 3) }
+                else { line.size.height = max(line.height - spacingBelowLine, line.height / 2) }
+                return line
+            }
+        }
+    }
+
     /// Drawn over the page like a selection, so following the voice never lays out the text again.
     func drawSpokenSentence() {
-        guard let view, let spokenSentence else { spoken.removeFromSuperlayer(); return }
-        let rects = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
-            .flatMap { $0.rectangles(for: spokenSentence.range) }
-        let path = UIBezierPath()
-        for var rect in rects {
-            rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2)
-            path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+        guard let view, let spokenSentence else {
+            spoken.removeFromSuperlayer()
+            speakerTag.removeFromSuperview()
+            return
+        }
+        let visible = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
+        let path = Self.spokenPath(spokenSentence.range, in: visible, lineSpacing: lineSpacing)
+        if speakerTag.isShowing {
+            speakerTag.place(at: Self.spokenLines(spokenSentence.range, in: visible, lineSpacing: lineSpacing), in: view)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -222,8 +256,9 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
 
     func update(_ configuration: ReaderTextView) {
         spokenSentence = configuration.spokenRange.map { (configuration.chapterIndex, $0) }
-        spoken.fillColor = UIColor(ReadingTheme.coral).withAlphaComponent(configuration.usesDarkPaper ? 0.30 : 0.20).cgColor
-        spacingBelowLine = max(configuration.lineSpacing - 3, 0)
+        spoken.fillColor = Self.spokenColor(configuration).cgColor
+        lineSpacing = configuration.lineSpacing
+        speakerTag.update(configuration.speakerCue)
         drawSpokenSentence()
         onChange = configuration.onSelectionChange
         press.isEnabled = configuration.isSelectable && !configuration.holdsDisplayedPage

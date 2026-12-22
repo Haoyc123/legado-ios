@@ -33,6 +33,7 @@
 		D91000000000000000000005 /* OnDeviceSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92000000000000000000005 /* OnDeviceSpeaker.swift */; };
 		D91000000000000000000001 /* ReaderCast.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92000000000000000000001 /* ReaderCast.swift */; };
 		D91000000000000000000101 /* ReaderListenCapsule.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92000000000000000000101 /* ReaderListenCapsule.swift */; };
+		D91000000000000000000F01 /* ReaderSpeechFollowing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92000000000000000000F01 /* ReaderSpeechFollowing.swift */; };
 		D8100000000000000000000A /* OfflineSpeechSynthesizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8200000000000000000000A /* OfflineSpeechSynthesizer.swift */; };
 		A10000000000000000000023 /* ReaderTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002A /* ReaderTextView.swift */; };
 		D91000000000000000000007 /* ReaderTextSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D92000000000000000000007 /* ReaderTextSelection.swift */; };
@@ -216,6 +217,7 @@
 		D92000000000000000000005 /* OnDeviceSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnDeviceSpeaker.swift; sourceTree = "<group>"; };
 		D92000000000000000000001 /* ReaderCast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderCast.swift; sourceTree = "<group>"; };
 		D92000000000000000000101 /* ReaderListenCapsule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderListenCapsule.swift; sourceTree = "<group>"; };
+		D92000000000000000000F01 /* ReaderSpeechFollowing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSpeechFollowing.swift; sourceTree = "<group>"; };
 		D8200000000000000000000A /* OfflineSpeechSynthesizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSpeechSynthesizer.swift; sourceTree = "<group>"; };
 		A2000000000000000000002A /* ReaderTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTextView.swift; sourceTree = "<group>"; };
 		D92000000000000000000007 /* ReaderTextSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTextSelection.swift; sourceTree = "<group>"; };
@@ -493,6 +495,7 @@
 				D92000000000000000000005 /* OnDeviceSpeaker.swift */,
 				D92000000000000000000001 /* ReaderCast.swift */,
 				D92000000000000000000101 /* ReaderListenCapsule.swift */,
+				D92000000000000000000F01 /* ReaderSpeechFollowing.swift */,
 				D8200000000000000000000A /* OfflineSpeechSynthesizer.swift */,
 				A20000000000000000000028 /* ReaderAppearance.swift */,
 				A2000000000000000000002B /* ReaderSupport.swift */,
@@ -947,6 +950,7 @@
 				D91000000000000000000005 /* OnDeviceSpeaker.swift in Sources */,
 				D91000000000000000000001 /* ReaderCast.swift in Sources */,
 				D91000000000000000000101 /* ReaderListenCapsule.swift in Sources */,
+				D91000000000000000000F01 /* ReaderSpeechFollowing.swift in Sources */,
 				D8100000000000000000000A /* OfflineSpeechSynthesizer.swift in Sources */,
 				A10000000000000000000023 /* ReaderTextView.swift in Sources */,
 				D91000000000000000000007 /* ReaderTextSelection.swift in Sources */,

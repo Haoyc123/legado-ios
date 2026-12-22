@@ -48,6 +48,33 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertEqual(profile.automatic, before)
     }
 
+    func testFirstHintReplacesAGuessedVoiceButNotOneTheReaderPicked() {
+        var profile = ReaderCastProfile()
+        profile.allocate(names: ["林晚", "顾沉"])
+        profile.manual[.named("顾沉")] = CastVoice(.suyingxue)
+        let hint = profile.voice(for: .named("林晚")).isFemale ? "他" : "她"
+        profile.allocate(names: [], hints: ["林晚": hint, "顾沉": "他"])
+        XCTAssertEqual(profile.voice(for: .named("林晚")).isFemale, hint == "她")
+        XCTAssertEqual(profile.voice(for: .named("顾沉")), .suyingxue)
+    }
+
+    func testSpeakerTagNeverCoversTheSentence() throws {
+        let height = ReaderSpeakerTag.height
+        func lines(_ y: CGFloat, count: Int = 2) -> [CGRect] {
+            (0..<count).map { CGRect(x: $0 == 0 ? 200 : 20, y: y + CGFloat($0) * 36, width: 150, height: 28) }
+        }
+        let above = try XCTUnwrap(ReaderSpeakerTag.spot(for: lines(300), top: 60, bottom: 800))
+        XCTAssertEqual(above.x, 200)
+        XCTAssertLessThan(above.y + height, 300)
+        for y in stride(from: CGFloat(60), through: 101, by: 1) {
+            let below = try XCTUnwrap(ReaderSpeakerTag.spot(for: lines(y), top: 60, bottom: 800))
+            XCTAssertEqual(below.x, 20)
+            XCTAssertGreaterThan(below.y, y + 36 + 28)
+        }
+        XCTAssertNil(ReaderSpeakerTag.spot(for: lines(60, count: 20), top: 60, bottom: 800))
+        XCTAssertNil(ReaderSpeakerTag.spot(for: [], top: 60, bottom: 800))
+    }
+
     func testCastKeepsNarratorOutOfDialogueAndHonorsManualChoice() async throws {
         let suite = "zhll-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -197,6 +224,45 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertEqual(profile.corrections.count, 100)
         profile.correct(nil, at: 42, chapter: "50")
         XCTAssertEqual(profile.editedChapters.count, 99)
+    }
+
+    func testPhrasesTakenForCharactersAreForgottenUnlessTheReaderUsedThem() {
+        var profile = ReaderCastProfile()
+        profile.allocate(names: ["林晚", "心中暗", "话没", "心中默念"], hints: ["心中暗": "他"])
+        profile.manual[.named("心中默念")] = CastVoice(.gunian)
+        profile.forgetPhrases()
+        XCTAssertEqual(profile.characters, ["林晚", "心中默念"])
+        XCTAssertNil(profile.automatic[.named("心中暗")])
+        XCTAssertNil(profile.voiceHints?["心中暗"])
+    }
+
+    func testPlaybackOpensWithTheFirstSentenceThatBeginsOnScreen() {
+        let parts = ReaderCast.narration(of: "雨停了。天亮了。\n　　林安走了。", voice: .gunian, range: nil)
+        XCTAssertEqual(ReaderCast.firstSentence(of: parts, startingIn: NSRange(location: 0, length: 9)), 0)
+        XCTAssertEqual(ReaderCast.firstSentence(of: parts, startingIn: NSRange(location: 2, length: 7)), 4)
+        XCTAssertEqual(ReaderCast.firstSentence(of: parts, startingIn: NSRange(location: 5, length: 12)), 11)
+        XCTAssertNil(ReaderCast.firstSentence(of: parts, startingIn: NSRange(location: 1, length: 2)))
+    }
+
+    func testSpeakerIsAnnouncedOnlyWhenItChanges() async throws {
+        let log = SynthesisLog()
+        let controller = ReaderSpeechController(synthesize: { try await log.clip($0, $1, $3) })
+        defer { controller.stop() }
+        let completed = expectation(description: "Finished")
+        controller.onPlaybackUnitFinished = { completed.fulfill() }
+        var cues: [String] = []
+        let observation = controller.$speakerCue.compactMap { $0?.text }.sink { cues.append($0) }
+        defer { observation.cancel() }
+        let roles: [(DialogueScript.Role, ZhLLVoice)] = [
+            (.narration, .bazong), (.narration, .bazong), (.named("顾沉"), .gunian), (.dialogue, .fushiyu), (.narration, .bazong)
+        ]
+        controller.speakCast(roles.enumerated().map { index, item in
+            CastPart(line: .init(text: "第\(index)句。", role: item.0, offset: index * 5), voice: item.1)
+        }, from: 0)
+        await fulfillment(of: [completed], timeout: 10)
+        XCTAssertEqual(cues, ["沉稳霸总(旁白)", "低沉大叔(顾沉)", "成熟姐姐(对白)", "沉稳霸总(旁白)"])
+        controller.stop()
+        XCTAssertNil(controller.speakerCue)
     }
 
     func testCastPlaysEachVoiceWithItsPauseAndContinuesOnce() async throws {

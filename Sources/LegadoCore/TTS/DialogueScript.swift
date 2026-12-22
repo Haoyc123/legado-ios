@@ -83,6 +83,9 @@ struct DialogueScript: Sendable {
         SHA256.hash(data: Data(string.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Words around speech which can stand where a name does, such as 心中暗 in “心中暗道”.
+    static func isPhrase(_ name: String) -> Bool { SpeakerReader.isPhrase(name) }
+
     private func clipped(_ range: NSRange) -> NSRange? {
         guard range.location >= 0, range.location < units.count, range.length > 0 else { return nil }
         var start = range.location
@@ -227,6 +230,17 @@ private struct SpeakerReader {
         "说话","说着","声音传来","突然间","传来","门外","屋里","想起","不知","知道","听到","听见","听说",
         "如下","比如","例如","来源","标题","书名","本章","本书","系统","公告","备注","关键字","关键词","简介","旁白","场景"
     ]
+    /// What follows the subject in 林晚心中暗道 and 林晚话没说完. A single 默 may end a name.
+    private static let innerSpeech = try! NSRegularExpression(pattern: #"""
+        (?: 的?(?:心中|心里|心裡|心下|心头|心頭|心底|心内|心內|口中|口里|嘴里|嘴裡|嘴上|嘴中)
+              (?:暗自|暗暗|默默|默念|默想|暗想|暗|默|想|又|也|不由|不禁)*
+          | 心想|暗自|暗暗|默默|默念|暗想|暗忖|暗
+          | 的?[话話](?:音|还|還|都|刚|剛|才|没|沒|未|一)* )$
+        """#, options: .allowCommentsAndWhitespace)
+    private static let phrase = try! NSRegularExpression(pattern: #"""
+        ^(?: [话話] | 心[中里裡下头頭底内內想道说說念] | 口[中里] | 嘴[里裡上中] | 脑[中里海] | 眼[中里]
+           | 暗[自暗中想叹嘆骂罵忖笑喜道] | 默[默念想] )
+        """#, options: .allowCommentsAndWhitespace)
     private var names: Set<String>
     private let aliases: [String: String]
     private var recent: [String] = []
@@ -252,6 +266,16 @@ private struct SpeakerReader {
         self.aliases = aliases
     }
 
+    static func isPhrase(_ name: String) -> Bool {
+        phrase.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+    }
+
+    private static func withoutInnerSpeech(_ clause: String) -> String {
+        guard let match = innerSpeech.firstMatch(in: clause, range: NSRange(clause.startIndex..., in: clause)),
+              let range = Range(match.range, in: clause) else { return clause }
+        return String(clause[..<range.lowerBound])
+    }
+
     static func isPadding(_ unit: UInt16) -> Bool {
         guard let scalar = UnicodeScalar(unit) else { return false }
         return padding.contains(scalar)
@@ -266,6 +290,7 @@ private struct SpeakerReader {
     }
 
     mutating func read(_ body: NSString) -> [DialogueScript.Cue] {
+        names.formUnion(Self.recurringNames(in: body as String))
         var output: [DialogueScript.Cue] = [], location = 0, line = 0
         func emit(_ start: Int, _ end: Int, _ role: Role) {
             var from = start, to = end
@@ -352,11 +377,88 @@ private struct SpeakerReader {
                 emit(start, end, identify(carried, line: line) ?? .dialogue)
             } else { emit(start, end, .narration) }
         }
+        learnHints(from: output.filter { $0.role == .narration }.map { body.substring(with: $0.range) })
         return output
+    }
+
+    // MARK: 他 or 她 in the narration
+
+    /// People without a name, and thoughts or perceptions whose content may be about somebody else.
+    private static let distractions = try! NSRegularExpression(pattern: #"""
+        男人|女人|男子|女子|男生|女生|男孩|女孩|少年|少女|老人|老头|老者|老太|姑娘|妇人|孩子|小孩|家伙|医生|护士|师[兄弟姐妹傅父]|師[兄弟姐妹傅父]
+        |[妈爸爹娘媽]|父亲|母亲|父親|母親|哥|姐|弟|妹|叔|婶|爷|奶|对方|對方|那人|有人|众人|眾人|别人|一[个個名位]人
+        |他|她|想|觉得|覺得|知道|发现|發現|看到|看见|看見|只见|瞧见|听|聽|说|說|问|問|告诉|告訴|以为|以為|记得|記得|怀疑|懷疑|担心|擔心|害怕|梦见|夢見
+        """#, options: .allowCommentsAndWhitespace)
+
+    /// 林晚没有回答。她看着窗外。 tells who 她 is, as long as nobody else was mentioned in between.
+    /// One stray pronoun does not decide: the other one has to be clearly rarer.
+    private mutating func learnHints(from narration: [String]) {
+        var votes: [String: [String: Int]] = [:]
+        for paragraph in narration {
+            if Task.isCancelled { return }
+            var subject: String?
+            // Whom each pronoun was used for so far. 母亲来了。林晚在她身边很安心，她… is still about the mother.
+            var owners: [String: String] = [:]
+            for clause in paragraph.components(separatedBy: Self.clauseEnds.union(Self.sentenceEnds)) {
+                let words = clause.trimmingCharacters(in: Self.padding)
+                guard !words.isEmpty else { continue }
+                let topic = topic(of: words)
+                if let topic, topic == "他" || topic == "她" {
+                    if let person = subject, owners[topic, default: person] == person,
+                       !["他们", "她们", "他們", "她們"].contains(where: words.contains) {
+                        votes[person, default: [:]][topic, default: 0] += 1
+                        owners[topic] = person
+                    } else { subject = nil }
+                    // Whoever else this clause mentions may be the next 他 or 她.
+                    if let mark = words.range(of: topic), isDistracting(String(words[mark.upperBound...]), besides: subject) { subject = nil }
+                } else if let topic {
+                    let rest = words.range(of: topic).map { words.replacingCharacters(in: $0, with: "，") } ?? words
+                    subject = isDistracting(rest, besides: topic) ? nil : topic
+                } else if isDistracting(words, besides: subject) { subject = nil }
+                for pronoun in ["他", "她"] where owners[pronoun] == nil && words.contains(pronoun) { owners[pronoun] = "" }
+            }
+        }
+        for (subject, count) in votes {
+            let name = canonical(subject)
+            guard voiceHints[name] == nil, !conflictingHints.contains(name) else { continue }
+            let she = count["她", default: 0], he = count["他", default: 0]
+            if max(she, he) > min(she, he) * 2 { voiceHints[name] = she > he ? "她" : "他" }
+        }
+    }
+
+    private func isDistracting(_ words: String, besides subject: String?) -> Bool {
+        Self.distractions.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)) != nil
+            || names.contains { $0 != subject && words.contains($0) }
+    }
+
+    private func canonical(_ subject: String) -> String {
+        var name = subject, seen = Set<String>()
+        while let target = aliases[name], !target.isEmpty, seen.insert(name).inserted { name = target }
+        return name
     }
 
     private mutating func infer(_ text: NSString, start: Int, end: Int, line: Int,
                                 paragraph: NSRange, carried: String?) -> Role {
+        let reported = reportedSpeaker(text, start: start, end: end, line: line, paragraph: paragraph, carried: carried)
+        guard reported == .dialogue else { return reported }
+        // Most speech has no reporting verb. The narration around it in the
+        // same paragraph is about the speaker: “走吧。”林安站起身。
+        let from = max(paragraph.location, start - 160)
+        var before = text.substring(with: NSRange(location: from, length: start - from)).trimmingCharacters(in: Self.padding)
+        if let quote = before.lastIndex(where: { "”」』＂\"".contains($0) }) { before = String(before[before.index(after: quote)...]) }
+        let after = text.substring(with: NSRange(location: end, length: min(80, NSMaxRange(paragraph) - end))).trimmingCharacters(in: Self.padding)
+        let words = text.substring(with: NSRange(location: start, length: end - start))
+        let leadsIn = before.last.map { "：:，,".contains($0) } ?? false
+        let subjects = leadsIn ? [subjectBefore(before)] : [subjectAfter(after), subjectBefore(before)]
+        for case let subject? in subjects where !Self.addresses(subject, in: words) {
+            if let role = identify(subject, line: line) { return role }
+        }
+        return .dialogue
+    }
+
+    /// The speaker named by a reporting verb, an action clause or the turn of a conversation.
+    private mutating func reportedSpeaker(_ text: NSString, start: Int, end: Int, line: Int,
+                                          paragraph: NSRange, carried: String?) -> Role {
         let left = max(paragraph.location, start - 48)
         let before = text.substring(with: NSRange(location: left, length: start - left)).trimmingCharacters(in: Self.padding)
         let after = text.substring(with: NSRange(location: end, length: min(40, NSMaxRange(paragraph) - end))).trimmingCharacters(in: Self.padding)
@@ -388,10 +490,158 @@ private struct SpeakerReader {
             // “梦想”是… is a quoted term. “等一下！”门突然开了。 is speech.
             return Self.endsSentence(text, start: start, end: end) ? .dialogue : .narration
         }
-        if before.isEmpty, recent.count == 2, line == lastLine + 1, let prior = recent.first {
+        if before.isEmpty, recent.count == 2, line == lastLine + 1, let prior = recent.first,
+           !Self.addresses(prior, in: text.substring(with: NSRange(location: start, length: end - start))) {
             return identify(prior, line: line) ?? .dialogue
         }
         return .dialogue
+    }
+
+    // MARK: Speech without a reporting verb
+
+    private static let clauseEnds = CharacterSet(charactersIn: "，,；;：:、")
+    private static let sentenceEnds = CharacterSet(charactersIn: "。！？!?…")
+    /// 门外传来一个声音：“…” belongs to somebody the sentence does not name.
+    private static let unseen = ["传来", "傳來", "响起", "響起"]
+    private static let vague = ["有人", "众人", "眾人", "所有", "两人", "兩人", "二人", "几人", "幾人", "大家", "他们", "他們", "她们", "她們",
+                                "一个", "一個", "一名", "一位", "一道", "一声", "一聲", "那人", "对方", "對方", "旁边", "旁邊", "身后", "身後"]
+    /// Openings of a clause which only tells when or why the subject of the next clause speaks.
+    private static let settings = ["看到", "看着", "看著", "看", "听到", "聽到", "听着", "听", "见到", "见", "見", "闻言", "聞言", "说完", "說完", "说着", "说罢",
+                                   "说到", "说话", "随着", "隨著", "想到", "面对", "面對", "话音", "話音", "此时", "此刻", "这时", "這時", "望着"]
+    private static let sights = ["就看到", "却看到", "便看到", "只看到", "就见", "却见", "便见", "只见", "就听到", "就听", "却听", "却发现", "就发现"]
+    private static let listening = ["听到", "聽到", "听着", "听完", "听了", "察觉", "察覺", "感觉到", "感覺到"]
+    private static let openings = ["只见", "只見", "却见", "就见", "此时的", "此刻的", "此时", "此刻", "这时", "這時", "忽然", "突然", "随后", "隨後", "接着", "然后", "然後",
+                                   "于是", "但是", "可是", "不过", "而", "但", "可"]
+
+    /// A known name or a pronoun which a clause is about.
+    private func topic(of clause: String) -> String? {
+        var words = Substring(clause.trimmingCharacters(in: Self.padding))
+        while let opening = Self.openings.first(where: { words.hasPrefix($0) }), words.count > opening.count {
+            words = words.dropFirst(opening.count)
+        }
+        guard !Self.vague.contains(where: { words.hasPrefix($0) }) else { return nil }
+        for length in stride(from: min(words.count, 8), through: 1, by: -1) {
+            let name = String(words.prefix(length))
+            if names.contains(name) { return name }
+        }
+        if let first = words.first, first == "他" || first == "她" { return String(first) }
+        // 松了一口气的林安 is about 林安, 看着对面的林安 is not.
+        if let mark = words.range(of: "的") {
+            let modifier = words[..<mark.lowerBound], rest = words[mark.upperBound...]
+            if !modifier.contains(where: { "看望盯瞧见見".contains($0) }),
+               !modifier.prefix(2).contains(where: { "對对向朝给給把被听聽跟和與与让讓使令".contains($0) }) {
+                for length in stride(from: min(rest.count, 8), through: 2, by: -1) where names.contains(String(rest.prefix(length))) {
+                    return String(rest.prefix(length))
+                }
+            }
+        }
+        return nil
+    }
+
+    private func subjectBefore(_ narration: String) -> String? {
+        let sentences = narration.components(separatedBy: Self.sentenceEnds).filter { !$0.trimmingCharacters(in: Self.padding).isEmpty }
+        guard let last = sentences.last, !Self.unseen.contains(where: last.contains) else { return nil }
+        var pronoun: String?
+        for (index, sentence) in sentences.suffix(3).reversed().enumerated() {
+            // An earlier sentence only tells who 他 or 她 is.
+            if index > 0, pronoun == nil { return nil }
+            let clauses = sentence.components(separatedBy: Self.clauseEnds).filter { !$0.isEmpty }
+            for (position, clause) in clauses.enumerated().reversed() {
+                let words = clause.trimmingCharacters(in: Self.padding)
+                if pronoun == nil, position == clauses.count - 1 {
+                    if Self.vague.contains(where: { words.hasPrefix($0) }) { return nil }
+                    // 林安正要开口，就看到叶青抬起手。“…” is said by 叶青.
+                    if let sight = Self.sights.first(where: { words.hasPrefix($0) }) {
+                        return topic(of: String(words.dropFirst(sight.count))).flatMap { $0 == "他" || $0 == "她" ? nil : $0 }
+                    }
+                }
+                guard let subject = topic(of: clause) else { continue }
+                if subject == "他" || subject == "她" { pronoun = pronoun ?? subject; continue }
+                // 林安的话让叶青笑了。“…” is said by 叶青.
+                if let mark = words.firstIndex(where: { "让讓使令".contains($0) }), let affected = topic(of: String(words[words.index(after: mark)...])) {
+                    return affected
+                }
+                return subject
+            }
+        }
+        // 他 alone may be anybody who was mentioned before.
+        return nil
+    }
+
+    private func subjectAfter(_ narration: String) -> String? {
+        guard let first = narration.first, first.isLetter else { return nil }
+        let sentence = narration.components(separatedBy: Self.sentenceEnds).first ?? ""
+        let clauses = sentence.components(separatedBy: Self.clauseEnds)
+        guard let opening = clauses.first, !Self.unseen.contains(where: opening.contains) else { return nil }
+        // “没事。”林安听到这话 is about the listener.
+        guard !Self.listening.contains(where: opening.contains) || Self.settings.contains(where: { opening.hasPrefix($0) }) else { return nil }
+        var subject = topic(of: opening)
+        // “走吧。”林安说完转身 can name somebody for the first time.
+        if subject == nil, let speech = ["说完", "說完", "说罢", "說罷", "说着", "說著"].lazy.compactMap({ opening.range(of: $0) }).first {
+            let name = opening[..<speech.lowerBound].trimmingCharacters(in: Self.padding)
+            if valid(name) { return name }
+        }
+        if subject == nil, clauses.count > 1, Self.settings.contains(where: { opening.hasPrefix($0) }) { subject = topic(of: clauses[1]) }
+        return subject == "他" || subject == "她" ? nil : subject
+    }
+
+    /// Nobody calls out to themselves: “李安，快走！” is not said by 李安.
+    private static func addresses(_ name: String, in words: String) -> Bool {
+        guard name.count > 1 else { return false }
+        var search = words.startIndex..<words.endIndex
+        while let found = words.range(of: name, range: search) {
+            let opens = found.lowerBound == words.startIndex || !words[words.index(before: found.lowerBound)].isLetter
+            let closes = found.upperBound == words.endIndex || !words[found.upperBound].isLetter
+            if opens && closes { return true }
+            search = found.upperBound..<words.endIndex
+        }
+        return false
+    }
+
+    private static let surnames = Set("""
+        赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许吕张孔曹严魏陶姜戚谢邹喻柏窦章苏潘葛范彭郎鲁韦昌苗凤俞柳鲍史唐薛雷贺倪汤滕殷罗毕郝邬乐傅\
+        齐康伍余顾孟黄穆萧尹姚邵汪毛狄臧戴宋庞熊纪舒屈项祝董梁杜阮蓝闵贾娄颜郭梅盛林钟徐邱骆蔡田樊胡凌霍虞柯管卢莫裘缪解应丁邓洪包\
+        左石崔龚程裴陆翁荀甄封芮储靳邴松段侯武刘景詹龙叶司韶黎蓟薄宿白蒲鄂索赖卓蔺屠池乔闻翟谭姬申冉桑桂牛燕冀尚温庄柴瞿阎慕连茹宦艾\
+        容古易廖耿匡寇广阙欧沃蔚夏聂晁敖冷辛那简饶曾沙养鞠丰关查荆红游权盖楚赫岳帅况亢归海墨佟年洛君夜上官司徒诸葛东方南宫皇甫\
+        趙錢孫吳鄭馮陳衛蔣韓楊許呂張嚴謝鄒蘇範魯韋鳳湯羅畢鄔樂齊顧黃蕭龐紀項藍閔賈婁顏鍾駱盧應鄧陸儲劉龍葉賴喬聞譚莊閻連歐聶
+        """.filter { $0.isLetter })
+    private static let commonWords: Set<String> = [
+        "应该","應該","上面","上来","上去","上前","上次","上官","司机","东西","東西","东方","東方","南方","海面","海上","白天","白色","红色","石头",
+        "牛肉","那么","那麼","那里","那裡","那些","那边","那样","那是","那个","那個","那种","那就","那天","那时","那我","那你","那他","那她","关于","关上",
+        "关系","查看","简直","简单","解释","解决","解開","容易","广场","冷静","冷冷","冷笑","冷汗","温柔","温度","尚未","尚且","古怪","盖上","包括","包裹",
+        "包围","管理","管他","管家","左右","左手","左边","年轻","年輕","年纪","夜晚","夜里","夜色","君子","归根","权力","游戏","红着","丰富","养着","沙发",
+        "连忙","连连","连续","连同","连着","許多","许多","许久","严重","严肃","钱财","王爷","王爺","周围","周圍","周遭","张开","张口","顾不","顾着","余下",
+        "余光","毕竟","畢竟","童年","龙头","项目","祝福","章节","应声","应对","司徒","乐意","黄色","黄昏","蓝色","景象","封印","程度","段时","尤其","史上",
+        "盛大","纪念","田里","林子","林中","梅花","桂花","胡乱","胡说","洪水","石壁","石块","陆续","陸續","闻言","聞言","闻到","申请","贺喜","孔洞","毛孔"
+    ]
+
+    /// Strings which open clauses again and again and are followed by different words. They start with a
+    /// surname, or have three letters which always appear together and do not end like a place or a thing.
+    private static func recurringNames(in text: String) -> Set<String> {
+        var counts: [String: Int] = [:]
+        // Names called out in speech are forms of address, such as 李师兄.
+        let narration = text.replacingOccurrences(of: "[“「『][^”」』]*[”」』]", with: "\n", options: .regularExpression)
+        for clause in narration.components(separatedBy: stops) {
+            let words = clause.trimmingCharacters(in: padding).prefix(4)
+            guard words.count >= 2, words.allSatisfy(\.isLetter) else { continue }
+            for length in 2...4 where words.count >= length { counts[String(words.prefix(length)), default: 0] += 1 }
+        }
+        var longest: [String: Int] = [:], variety: [String: Int] = [:]
+        for (words, count) in counts where words.count > 2 {
+            let shorter = String(words.dropLast())
+            longest[shorter] = max(longest[shorter] ?? 0, count)
+            variety[shorter, default: 0] += 1
+        }
+        return Set(counts.compactMap { name, count -> String? in
+            guard count >= 3, name.count < 4, longest[name, default: 0] * 5 < count * 3, let first = name.first,
+                  !commonWords.contains(String(name.prefix(2))), !nonNames.contains(name), !nonNames.contains(String(name.prefix(2))), !isPhrase(name),
+                  !name.contains(where: { "的了着是在也就都又不和与把被这那他她它我你一上下中里地得说道想看听".contains($0) }) else { return nil }
+            // A two-letter opening of a longer name is not a name of its own, nor 李安笑 a longer name.
+            if name.count == 3, let short = counts[String(name.prefix(2))], count * 5 < short * 4 { return nil }
+            if surnames.contains(first) { return name }
+            return name.count == 3 && variety[name, default: 0] >= 3
+                && !name.contains(where: { "门門窗房屋楼樓院山水风風雨路车車机機手脚腳头頭脸臉眼声聲音光天地时時候间間事话話心".contains($0) }) ? name : nil
+        })
     }
 
     private static func endsSentence(_ text: NSString, start: Int, end: Int) -> Bool {
@@ -408,6 +658,8 @@ private struct SpeakerReader {
         }
         if name.hasPrefix("【"), name.hasSuffix("】") { name = String(name.dropFirst().dropLast()) }
         if names.contains(name) { return name }
+        let person = Self.withoutInnerSpeech(name)
+        if person != name { return subject(in: person) }
         return speaker(in: name) ?? actor(in: name) ?? (valid(name) ? name : nil)
     }
 
@@ -443,6 +695,10 @@ private struct SpeakerReader {
             subject.removeFirst(word.count)
         }
         if names.contains(subject) { return subject }
+        subject = Self.withoutInnerSpeech(subject)
+        if names.contains(subject) { return subject }
+        // 林晚心道 names 林晚, while 叶无心道 can name 叶无心.
+        if subject.hasSuffix("心"), names.contains(String(subject.dropLast())) { return String(subject.dropLast()) }
         // Remove the person being addressed before consulting known names.
         if let receiver = subject.firstIndex(where: { "对向朝看冲望對".contains($0) }),
            receiver != subject.startIndex, subject.index(after: receiver) != subject.endIndex {
@@ -470,7 +726,7 @@ private struct SpeakerReader {
     private func valid(_ value: String) -> Bool {
         guard !value.isEmpty else { return false }
         if names.contains(value) { return true }
-        guard !Self.nonNames.contains(value), let first = value.first, value.allSatisfy({ $0.isLetter || $0 == "·" }) else { return false }
+        guard !Self.nonNames.contains(value), !Self.isPhrase(value), let first = value.first, value.allSatisfy({ $0.isLetter || $0 == "·" }) else { return false }
         if first.isASCII { return first.isUppercase && (2...16).contains(value.count) }
         if value.count == 1 { return "甲乙丙丁".contains(first) }
         return (2...4).contains(value.count) && !"这那有一他她它你我只又也就正都却从把被很的".contains(first)
@@ -509,9 +765,7 @@ private struct SpeakerReader {
             byPronoun[person] = name
         } else {
             guard valid(person) else { return nil }
-            name = person
-            var seen = Set<String>()
-            while let target = aliases[name], !target.isEmpty, seen.insert(name).inserted { name = target }
+            name = canonical(person)
             if let hint = pronoun ? person : Self.titles[String(person.suffix(2))] {
                 noteHint(hint, for: name)
             }

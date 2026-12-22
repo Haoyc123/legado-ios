@@ -51,6 +51,21 @@ struct ReaderCastProfile: Codable, Equatable {
         while editedChapters.count > 100 { corrections[editedChapters.removeFirst()] = nil }
     }
 
+    /// Earlier versions took phrases such as “心中暗” for characters. Keep those the reader gave a voice or a line.
+    mutating func forgetPhrases() {
+        let kept = Set(manual.keys).union(corrections.values.flatMap(\.values))
+        let phrases = Set(characters.filter { name in
+            DialogueScript.isPhrase(name) && !kept.contains(.named(name))
+                && aliases[name] == nil && !aliases.values.contains(name)
+        })
+        guard !phrases.isEmpty else { return }
+        characters.removeAll(where: phrases.contains)
+        for name in phrases {
+            automatic[.named(name)] = nil
+            voiceHints?[name] = nil
+        }
+    }
+
     mutating func allocate(names: [String], hints: [String: String] = [:]) {
         var known = Set(characters)
         for name in names where known.insert(name).inserted && characters.count < 256 { characters.append(name) }
@@ -58,6 +73,9 @@ struct ReaderCastProfile: Codable, Equatable {
             var saved = voiceHints ?? [:]
             for (name, hint) in hints where known.contains(name) && saved[name] == nil && saved.count < 256 {
                 saved[name] = hint
+                // An automatic voice was only a guess until now.
+                let role = Role.named(name)
+                if let voice = automatic[role]?.voice, voice.isFemale != (hint == "她") { automatic[role] = nil }
             }
             voiceHints = saved
         }
@@ -66,7 +84,7 @@ struct ReaderCastProfile: Codable, Equatable {
         for role in roles {
             if let voice = choice(for: role) ?? automatic[role]?.voice { counts[voice, default: 0] += 1 }
         }
-        // Existing roles never change when another chapter introduces a new character.
+        // Other roles never change when another chapter introduces a new character.
         for role in roles where choice(for: role) == nil && automatic[role]?.voice == nil {
             var choices = ZhLLVoice.castingOrder
             if case .named(let name) = role, let hint = voiceHints?[name] {
@@ -126,6 +144,7 @@ final class ReaderCast: ObservableObject {
         storageKey = key
         script = nil
         profile = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ReaderCastProfile.self, from: $0) } ?? .init()
+        profile.forgetPhrases()
         profile.allocate(names: [])
     }
 
@@ -227,6 +246,11 @@ final class ReaderCast: ObservableObject {
     /// The sentences of a chapter for one voice, with the source offsets a cast has.
     static func narration(of text: String, voice: ZhLLVoice, range: NSRange?, startAt: Int = 0) -> [CastPart] {
         lines(of: DialogueScript(narrating: text), range: range, startAt: startAt).map { CastPart(line: $0, voice: voice) }
+    }
+
+    /// The first sentence which begins inside the range. The end of a sentence from above the screen is left out.
+    static func firstSentence(of parts: [CastPart], startingIn visible: NSRange) -> Int? {
+        parts.first { $0.line.offset >= visible.location }.map(\.line.offset).flatMap { $0 < NSMaxRange(visible) ? $0 : nil }
     }
 
     private static func lines(of script: DialogueScript, overrides: [Int: Role] = [:],
