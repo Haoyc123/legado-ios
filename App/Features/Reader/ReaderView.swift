@@ -1957,6 +1957,7 @@ struct ReaderView: View {
             ReaderListenCapsule(
                 isActive: speech.hasActivePlayback,
                 isPlaying: speech.isSpeaking,
+                speaker: speech.speakerCue?.text,
                 progress: speech.progress,
                 isNight: isNightChrome,
                 isEInk: isEInkChrome,

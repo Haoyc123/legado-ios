@@ -8,6 +8,7 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
 
     let isActive: Bool
     let isPlaying: Bool
+    let speaker: String?
     let progress: Double
     let isNight: Bool
     let isEInk: Bool
@@ -108,6 +109,7 @@ struct ReaderListenCapsule<Timer: View, Speed: View, Voice: View>: View {
                 .readerListenItem()
         }
         .accessibilityLabel(isPlaying ? "暂停朗读" : "继续朗读")
+        .accessibilityValue(speaker ?? "")
     }
 
     private var closeButton: some View {

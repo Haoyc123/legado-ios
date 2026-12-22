@@ -121,7 +121,8 @@ final class ReaderSpeakerTag: UIView {
         label.font = .systemFont(ofSize: 11, weight: .medium)
         label.textColor = .white
         label.textAlignment = .center
-        label.accessibilityIdentifier = "reader.listen.speaker"
+        // The playback button names the speaker for VoiceOver, for as long as the voice reads.
+        label.isAccessibilityElement = false
         addSubview(label)
     }
 

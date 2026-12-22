@@ -188,17 +188,60 @@ final class ReaderScrollGestureTests: XCTestCase {
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.1, dy: 0.97)))
         Thread.sleep(forTimeInterval: 1)
         let low = cover.frame.midY
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["目录"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertLessThan(cover.frame.maxY, app.buttons["目录"].frame.minY)
         attachScreenshot(app)
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(cover.frame.midY, low, accuracy: 2)
         cover.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.95, dy: 0.9)))
         close.tap()
+    }
+
+    func testVoiceIsFollowedAndSpeakersAreNamedInContinuousReader() throws {
+        try requireOfflineVoice()
+        _ = try listenToScene(mode: "3", reader: "reader.continuous", textSize: 20)
+    }
+
+    func testVoiceTurnsThePageAndSpeakersAreNamedInPagedReader() throws {
+        try requireOfflineVoice()
+        let app = try listenToScene(mode: "0", reader: "reader.text", textSize: 30)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '1/'")).firstMatch.exists, "The voice has left the first page")
+    }
+
+    private func listenToScene(mode: String, reader element: String, textSize: Int) throws -> XCUIApplication {
+        let scene = """
+        雨是在傍晚落下来的，起初只是几点，后来越下越密，把整条巷子都罩进了一片灰白里。
+        林晚收了伞，站在茶馆的屋檐下。
+        林晚轻声问：“东西带来了吗？”
+        顾沉说：“带来了。不过我得先问你一句，你真的想好了？”
+        林晚没有立刻回答。她看着窗外的雨，看了很久，直到檐下的灯一盏一盏亮起来，才慢慢把手里的油纸包推到桌子中间。
+
+        """
+        let app = launchShortChapterReader(chapter: String(repeating: scene, count: 4), extra: ["-pageAnim", mode, "-textSize", String(textSize)], reader: element)
+        app.buttons["reader.listen.start"].tap()
+        let voice = app.buttons["reader.listen.voice"], pause = app.buttons["暂停朗读"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        voice.tap()
+        let everyone = app.buttons["多人朗读"].firstMatch
+        XCTAssertTrue(everyone.waitForExistence(timeout: 5))
+        everyone.tap()
+        let page = app.descendants(matching: .any)[element]
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        var spoken: Set<String> = []
+        let end = Date().addingTimeInterval(45)
+        while Date() < end {
+            if let speaker = pause.value as? String, !speaker.isEmpty, spoken.insert(speaker).inserted { attachScreenshot(app) }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTAssertTrue(pause.exists)
+        XCTAssertTrue(spoken.contains("沉稳霸总(旁白)"), "\(spoken)")
+        XCTAssertTrue(spoken.contains { $0.hasSuffix("(林晚)") } && spoken.contains { $0.hasSuffix("(顾沉)") }, "\(spoken)")
+        attachScreenshot(app)
+        return app
     }
 
     func testListenCapsuleInEveryReadingMode() throws {
@@ -358,7 +401,7 @@ final class ReaderScrollGestureTests: XCTestCase {
     }
 
     private func launchShortChapterReader(chapter: String? = nil, night: Bool = false,
-                                          extra: [String] = []) -> XCUIApplication {
+                                          extra: [String] = [], reader: String = "reader.continuous") -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
@@ -370,7 +413,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.launchEnvironment["LEGADO_TEST_CHAPTER"] = chapter
         app.launch()
         guard !extra.contains("-pageAnim") else {
-            XCTAssertTrue(app.collectionViews["reader.continuous"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.descendants(matching: .any)[reader].waitForExistence(timeout: 15))
             return app
         }
         let body = app.textViews["reader.text"]
