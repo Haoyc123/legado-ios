@@ -11,13 +11,13 @@ final class ReaderScrollGestureTests: XCTestCase {
     }
 
     private func openCastSettings(_ app: XCUIApplication) -> XCUIElement {
-        let settings = app.buttons["设置"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["阅读设置"].waitForExistence(timeout: 5))
-        let entry = app.buttons["reader.cast"]
-        for _ in 0..<12 where !entry.exists || !entry.isHittable { app.swipeUp() }
-        XCTAssertTrue(entry.isHittable)
+        // The listening capsule holds the only entry in the reader.
+        let start = app.buttons["reader.listen.start"], voice = app.buttons["reader.listen.voice"]
+        if start.waitForExistence(timeout: 5) { start.tap() }
+        XCTAssertTrue(voice.waitForExistence(timeout: 10))
+        voice.tap()
+        let entry = app.buttons["朗读设置"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
 
         let toggle = app.switches["cast.enabled"].firstMatch
@@ -36,7 +36,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(demo.waitForExistence(timeout: 5))
         attachScreenshot(app)
         demo.tap()
-        let stop = app.buttons["停止"]
+        // The capsule behind the sheet has a stop button of its own.
+        let stop = app.buttons.matching(NSPredicate(format: "label == '停止' AND identifier != 'reader.listen.close'")).firstMatch
         XCTAssertTrue(stop.waitForExistence(timeout: 4))
         stop.tap()
         toggle()
@@ -80,8 +81,6 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.navigationBars["朗读设置"].buttons["完成"].tap()
         let reader = app.textViews["reader.text"]
         XCTAssertTrue(reader.waitForExistence(timeout: 5))
-        if !app.buttons["朗读"].exists { reader.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() }
-        app.buttons["朗读"].tap()
         let voice = app.buttons["reader.listen.voice"]
         XCTAssertTrue(voice.waitForExistence(timeout: 5))
         voice.tap()
@@ -107,11 +106,15 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
         attachScreenshot(app)
 
-        // The capsule stays when the reader menu is hidden.
-        app.textViews["reader.text"].coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
-        let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["目录"])
-        wait(for: [hidden], timeout: 5)
-        XCTAssertTrue(pause.isHittable)
+        // The capsule hides and returns with the reader menu, while the voice reads on.
+        let center = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(app.buttons["目录"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 5))
+        attachScreenshot(app)
+        center.tap()
+        XCTAssertTrue(app.buttons["目录"].waitForExistence(timeout: 5))
+        XCTAssertTrue(pause.waitForExistence(timeout: 5) && pause.isHittable)
 
         let speed = app.buttons["reader.listen.speed"]
         for value in ["1.2x", "0.8x"] {
@@ -144,7 +147,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.buttons["reader.listen.close"].tap()
         let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: cover)
         wait(for: [closed], timeout: 5)
-        XCTAssertFalse(start.exists)
+        XCTAssertTrue(start.waitForExistence(timeout: 5), "The menu is still open")
     }
 
     func testListenCapsuleDragsDocksToTheNearerSideAndMirrors() throws {
@@ -167,16 +170,16 @@ final class ReaderScrollGestureTests: XCTestCase {
         app.launch()
         app.buttons["reader.listen.start"].tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
-        let page = app.textViews["reader.text"]
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
-        for (handle, side) in [(cover, 0.1), (speed, 0.9), (cover, 0.1)] {
+        // The capsule starts where the last run left it, so every drag also changes its height.
+        // A longer press on the speed opens its menu, as everywhere in iOS.
+        for (handle, side, height) in [(cover, 0.9, 0.3), (cover, 0.1, 0.45), (speed, 0.9, 0.3), (cover, 0.1, 0.45)] {
             handle.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: side, dy: 0.45)))
+                .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: side, dy: height)))
             Thread.sleep(forTimeInterval: 1)
             XCTAssertTrue(pause.exists, "A drag must not press the button under the finger")
             let middles = order.map(\.frame.midX)
             XCTAssertEqual(middles, side < 0.5 ? middles.sorted(by: >) : middles.sorted())
-            XCTAssertEqual(cover.frame.midY, app.frame.height * 0.45, accuracy: 30)
+            XCTAssertEqual(cover.frame.midY, app.frame.height * height, accuracy: 30)
             attachScreenshot(app)
         }
         cover.tap()
@@ -184,16 +187,20 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertLessThan(cover.frame.minX, 30)
         attachScreenshot(app)
         cover.tap()
+        // The cover has its own frame again once the capsule has unfolded.
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
         cover.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.1, dy: 0.97)))
         Thread.sleep(forTimeInterval: 1)
         let low = cover.frame.midY
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
-        XCTAssertTrue(app.buttons["目录"].waitForExistence(timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
         XCTAssertLessThan(cover.frame.maxY, app.buttons["目录"].frame.minY)
         attachScreenshot(app)
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let center = app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 5))
+        center.tap()
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(cover.frame.midY, low, accuracy: 2)
         cover.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
@@ -229,8 +236,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         let everyone = app.buttons["多人朗读"].firstMatch
         XCTAssertTrue(everyone.waitForExistence(timeout: 5))
         everyone.tap()
-        let page = app.descendants(matching: .any)[element]
-        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        // The menu stays open, because the capsule tells who speaks.
         var spoken: Set<String> = []
         let end = Date().addingTimeInterval(45)
         while Date() < end {
@@ -239,7 +245,10 @@ final class ReaderScrollGestureTests: XCTestCase {
         }
         XCTAssertTrue(pause.exists)
         XCTAssertTrue(spoken.contains("沉稳霸总(旁白)"), "\(spoken)")
-        XCTAssertTrue(spoken.contains { $0.hasSuffix("(林晚)") } && spoken.contains { $0.hasSuffix("(顾沉)") }, "\(spoken)")
+        XCTAssertTrue(spoken.contains { $0.hasSuffix("(顾沉)") }, "\(spoken)")
+        XCTAssertFalse(spoken.isDisjoint(with: ["清亮少女(林晚)", "成熟姐姐(林晚)"]), "她 in the narration asks for a woman's voice: \(spoken)")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 5))
         attachScreenshot(app)
         return app
     }
@@ -267,6 +276,10 @@ final class ReaderScrollGestureTests: XCTestCase {
 
         let paragraph = app.buttons["reader.listen.paragraph"], back = app.buttons["reader.listen.return"]
         XCTAssertFalse(paragraph.exists || back.exists)
+        // The paragraph being read stays on screen, so there is nothing to offer.
+        center.press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.47)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(paragraph.waitForExistence(timeout: 1) || back.exists)
+        attachScreenshot(app)
         page.swipeUp(velocity: .fast)
         XCTAssertTrue(paragraph.waitForExistence(timeout: 2))
         XCTAssertTrue(back.waitForExistence(timeout: 2))
@@ -300,7 +313,8 @@ final class ReaderScrollGestureTests: XCTestCase {
         page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
         let passed = expectation(for: NSPredicate(format: "value BEGINSWITH 'chapter=22 ' OR value BEGINSWITH 'chapter=23 '"), evaluatedWith: page)
         wait(for: [passed], timeout: 45)
-        XCTAssertTrue(pause.exists, "Reaching another chapter must not stop the voice")
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "Reaching another chapter must not stop the voice")
         attachScreenshot(app)
         app.buttons["reader.listen.close"].tap()
     }
@@ -329,6 +343,7 @@ final class ReaderScrollGestureTests: XCTestCase {
     }
 
     func testListenSettingsAddRoleAndShowPlaybackTab() throws {
+        try requireOfflineVoice()
         let app = launchShortChapterReader(night: ProcessInfo.processInfo.environment["LEGADO_TEST_NIGHT"] == "1")
         let toggle = openCastSettings(app)
         let wasEnabled = toggle.value as? String == "1"
@@ -1756,25 +1771,19 @@ final class ReaderScrollGestureTests: XCTestCase {
         let stop = app.buttons["停止"]
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
 
-        // Issue #49: toolbar exposes a sleep timer pill outside Settings and updates live when set in Settings.
+        // Issue #49: the capsule holds a sleep timer which starts counting at once.
         let timerPill = app.buttons["reader.speech.sleepTimer"]
         XCTAssertTrue(timerPill.waitForExistence(timeout: 5))
-        app.buttons["设置"].tap()
-        XCTAssertTrue(app.navigationBars["阅读设置"].waitForExistence(timeout: 5))
-        let increment = app.steppers.matching(NSPredicate(format: "label BEGINSWITH %@", "按时间定时：")).buttons["Increment"].firstMatch
-        let listContainer = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app
-        for _ in 0..<12 where !increment.exists || !increment.isHittable { listContainer.swipeUp() }
-        XCTAssertTrue(increment.exists && increment.isHittable)
-        increment.tap()
-
-        let countdownCaption = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "本次朗读还剩")).firstMatch
-        XCTAssertTrue(countdownCaption.waitForExistence(timeout: 5), "Setting a sleep timer while speech is running must start counting down immediately")
-        app.navigationBars["阅读设置"].buttons["完成"].tap()
+        timerPill.tap()
+        let quarter = app.buttons["15 分钟"].firstMatch
+        XCTAssertTrue(quarter.waitForExistence(timeout: 5))
+        quarter.tap()
 
         let menuCenter = reader.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         if !stop.exists { menuCenter.tap() }
         XCTAssertTrue(timerPill.waitForExistence(timeout: 5))
-        XCTAssertTrue(timerPill.label.contains("定时 "), "Active timer pill should show remaining countdown, got: \(timerPill.label)")
+        let counting = expectation(for: NSPredicate { _, _ in timerPill.label != "定时停止" }, evaluatedWith: nil)
+        wait(for: [counting], timeout: 5)
 
         // Quick sleep-timer menu in reader controls can clear the timer cleanly.
         timerPill.tap()

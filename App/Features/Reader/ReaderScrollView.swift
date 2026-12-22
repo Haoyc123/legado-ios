@@ -49,7 +49,10 @@ struct ReaderScrollView: UIViewRepresentable {
         /// The reader scrolled away from the voice, so the page no longer follows it.
         private var isAway = false {
             didSet {
-                guard isAway != oldValue, let viewport = parent.configuration.speechViewport else { return }
+                guard isAway != oldValue else { return }
+                // The paragraph being read is on screen again, so there is nothing to offer.
+                if !isAway { paragraphPlayer.hide(animated: !parent.configuration.isEInkMode) }
+                guard let viewport = parent.configuration.speechViewport else { return }
                 let value = isAway
                 // Scrolling can be reported while SwiftUI updates the view.
                 DispatchQueue.main.async { viewport.isAway = value }
@@ -136,6 +139,7 @@ struct ReaderScrollView: UIViewRepresentable {
             }
             config.speechViewport?.visibleText = { [weak self] in self?.visibleText(in: $0) }
             config.speechViewport?.returnToVoice = { [weak self] in self?.returnToVoice() }
+            paragraphPlayer.viewport = config.speechViewport
             if wasLoadingAhead, !parent.loadingAhead { requestedAhead = nil }
             if wasLoadingBehind, !parent.loadingBehind { requestedBehind = nil }
             wasLoadingAhead = parent.loadingAhead
@@ -280,12 +284,11 @@ struct ReaderScrollView: UIViewRepresentable {
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             selectionController.drawSpokenSentence()
-            if isBrowsing(scrollView) {
-                lastBrowsed = CACurrentMediaTime()
-                markParagraph(in: scrollView)
-            }
+            let browsing = isBrowsing(scrollView)
+            if browsing { lastBrowsed = CACurrentMediaTime() }
+            if !applying, parent.configuration.spokenRange != nil, isAway || browsing { isAway = !showsSpokenParagraph(in: scrollView) }
+            if browsing { markParagraph(in: scrollView) }
             guard !applying else { return }
-            if parent.configuration.spokenRange != nil, isAway || isBrowsing(scrollView) { isAway = !showsSpokenSentence(in: scrollView) }
             #if DEBUG
             if let offset = awaitingDecelerationOffset, scrollView.isDecelerating,
                abs(scrollView.contentOffset.y - offset) > 0.5 {
@@ -449,15 +452,17 @@ struct ReaderScrollView: UIViewRepresentable {
             guard let range = config.spokenRange else {
                 followed = nil
                 // Between two chapters the voice is only waiting.
-                if !config.isVoiceActive { isAway = false }
-                if !config.isVoiceActive { paragraphPlayer.hide(animated: false) }
+                if !config.isVoiceActive {
+                    isAway = false
+                    paragraphPlayer.hide(animated: false)
+                }
                 return
             }
             guard followed?.chapter != parent.activeIndex || followed?.range != range,
                   let sentence = sentenceFrame(range, chapter: parent.activeIndex) else { return }
             followed = (parent.activeIndex, range)
             // The voice may have read on to the text which is on screen.
-            if isAway, sentence.intersects(view.bounds) { isAway = false }
+            if isAway, showsSpokenParagraph(in: view) { isAway = false }
             guard !isAway, !isBrowsing(view), !selectionController.isActive,
                   CACurrentMediaTime() - lastBrowsed > ReaderFollowZone.browsingPause else { return }
             follow(sentence, in: view)
@@ -474,12 +479,19 @@ struct ReaderScrollView: UIViewRepresentable {
             follow(sentence, in: view)
         }
 
-        /// Marks the paragraph at the middle of the screen, where the button points.
+        /// Marks the paragraph at the middle of the screen, where the button points, while the voice is somewhere else.
         private func markParagraph(in view: UIScrollView) {
             let config = parent.configuration
-            guard config.isVoiceActive, !selectionController.isActive else { return }
-            paragraphPlayer.show(paragraph(at: ReaderParagraphPlayer.pointer(in: view)), in: view,
-                                 isDark: config.usesDarkPaper, isEInk: config.isEInkMode)
+            guard isAway, config.isVoiceActive, !selectionController.isActive else { return }
+            let pointer = ReaderParagraphPlayer.pointer(in: view)
+            var target = paragraph(at: pointer)
+            // Between two paragraphs the button points at the nearer one.
+            if let above = target, pointer > above.frame.maxY {
+                let next = paragraph(at: pointer + CGFloat(max(config.lineSpacing + config.paragraphSpacing, 0)))
+                if let next, next != above, next.frame.minY - pointer < pointer - above.frame.maxY { target = next }
+            }
+            paragraphPlayer.show(target, in: view,
+                                 isDark: config.usesDarkPaper)
         }
 
         private func paragraph(at y: CGFloat) -> ReaderParagraphPlayer.Target? {
@@ -490,9 +502,12 @@ struct ReaderScrollView: UIViewRepresentable {
             let glyph = chapter.manager.glyphIndex(for: CGPoint(x: 0, y: y - layout.frames[row].minY + block.top), in: chapter.container)
             let character = chapter.manager.characterIndexForGlyph(at: min(glyph, chapter.manager.numberOfGlyphs - 1))
             guard character >= chapter.bodyStart else { return nil }
+            return paragraph(around: chapter.inline.sourceOffset(character - chapter.bodyStart), in: chapter)
+        }
+
+        private func paragraph(around offset: Int, in chapter: ReaderScrollChapterLayout) -> ReaderParagraphPlayer.Target? {
             let text = chapter.chapter.content as NSString
-            let offset = chapter.inline.sourceOffset(character - chapter.bodyStart)
-            guard offset < text.length else { return nil }
+            guard offset >= 0, offset < text.length else { return nil }
             var range = text.paragraphRange(for: NSRange(location: offset, length: 0))
             func isBlank(_ index: Int) -> Bool {
                 UnicodeScalar(text.character(at: index)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
@@ -541,6 +556,13 @@ struct ReaderScrollView: UIViewRepresentable {
         private func showsSpokenSentence(in view: UIScrollView) -> Bool {
             parent.configuration.spokenRange.flatMap { sentenceFrame($0, chapter: parent.activeIndex) }?
                 .intersects(view.bounds) ?? false
+        }
+
+        /// Whether any line of the paragraph being read is on screen.
+        private func showsSpokenParagraph(in view: UIScrollView) -> Bool {
+            guard let range = parent.configuration.spokenRange, let chapter = chapterLayouts[parent.activeIndex] else { return false }
+            return paragraph(around: range.location, in: chapter)?.frame.insetBy(dx: 0, dy: 1).intersects(view.bounds)
+                ?? showsSpokenSentence(in: view)
         }
 
         /// The source range of the lines of a chapter which are completely on screen.

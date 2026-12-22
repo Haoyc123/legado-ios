@@ -1136,6 +1136,13 @@ struct ReaderView: View {
                 onOpenComments: openChapterComments,
                 onSpeak: speak
             )
+            .overlay(alignment: .trailing) {
+                ReaderParagraphPlayButton(
+                    viewport: speechViewport,
+                    isEnabled: speech.hasActivePlayback && !showsReaderMenu && textSelection == nil,
+                    isNight: isNightChrome, isEInk: isEInkChrome
+                )
+            }
         } else {
             readerTextConfiguration(spreadGap: spreadGap, confinesTurn: confinesTurn)
         }

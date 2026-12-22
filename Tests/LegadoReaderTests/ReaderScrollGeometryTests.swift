@@ -1523,7 +1523,7 @@ final class ReaderScrollGeometryTests: XCTestCase {
             configuration.spokenRange = NSRange(location: paragraph * line, length: line - 1)
             next = .init(configuration: configuration, chapters: chapters, resetID: 0, activeIndex: 20, loadingAhead: false,
                          loadingBehind: false, onNeedChapters: { _ in }, onPositionChanged: { _, _ in },
-                         onRetainChapters: { _ in }, onOpenComments: { _ in })
+                         onRetainChapters: { _ in }, onOpenComments: { _ in }, onSpeak: { _, _ in })
             fixture.coordinator.parent = next
             fixture.coordinator.update(view)
             try await Task.sleep(nanoseconds: 700_000_000)
@@ -1582,7 +1582,7 @@ final class ReaderScrollGeometryTests: XCTestCase {
         .init(configuration: configuration(fontSize: fontSize), chapters: chapters,
               resetID: 0, activeIndex: active, loadingAhead: false, loadingBehind: false,
               onNeedChapters: { _ in }, onPositionChanged: { _, _ in },
-              onRetainChapters: { _ in }, onOpenComments: onOpenComments)
+              onRetainChapters: { _ in }, onOpenComments: onOpenComments, onSpeak: { _, _ in })
     }
 
     private func configuration(fontSize: Double = 20) -> ReaderTextView {

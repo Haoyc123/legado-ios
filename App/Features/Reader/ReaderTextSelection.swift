@@ -214,16 +214,23 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
     }
 
     static func spokenPath(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> UIBezierPath {
-        let spacingBelowLine = max(CGFloat(lineSpacing) - 3, 0)
         let path = UIBezierPath()
-        for fragment in fragments {
-            for var rect in fragment.rectangles(for: range) {
-                // The last line of a chapter has no spacing below it.
-                if !fragment.isLastLine(rect) { rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2) }
-                path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+        for line in spokenLines(range, in: fragments, lineSpacing: lineSpacing) { path.append(UIBezierPath(roundedRect: line, cornerRadius: 4)) }
+        return path
+    }
+
+    /// The visible lines of a sentence, without the spacing below them.
+    private static func spokenLines(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> [CGRect] {
+        let spacingBelowLine = max(CGFloat(lineSpacing) - 3, 0)
+        return fragments.flatMap { fragment in
+            fragment.rectangles(for: range).map { line in
+                var line = line
+                // The last line of a chapter has no spacing below it, of which the others keep three points.
+                if fragment.isLastLine(line) { line.size.height += min(max(CGFloat(lineSpacing), 0), 3) }
+                else { line.size.height = max(line.height - spacingBelowLine, line.height / 2) }
+                return line
             }
         }
-        return path
     }
 
     /// Drawn over the page like a selection, so following the voice never lays out the text again.
@@ -236,11 +243,7 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         let visible = fragments().filter { $0.chapterIndex == spokenSentence.chapter }
         let path = Self.spokenPath(spokenSentence.range, in: visible, lineSpacing: lineSpacing)
         if speakerTag.isShowing {
-            let opening = NSRange(location: spokenSentence.range.location, length: min(spokenSentence.range.length, 1))
-            // A sentence which began on the page before keeps its tag above the first line on this one.
-            let line = visible.lazy.compactMap { $0.rectangles(for: opening).first }.first
-                ?? visible.lazy.compactMap { $0.rectangles(for: spokenSentence.range).first }.first
-            speakerTag.place(above: line, in: view)
+            speakerTag.place(at: Self.spokenLines(spokenSentence.range, in: visible, lineSpacing: lineSpacing), in: view)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)

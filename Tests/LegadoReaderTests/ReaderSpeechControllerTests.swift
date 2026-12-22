@@ -48,6 +48,33 @@ final class ReaderSpeechControllerTests: XCTestCase {
         XCTAssertEqual(profile.automatic, before)
     }
 
+    func testFirstHintReplacesAGuessedVoiceButNotOneTheReaderPicked() {
+        var profile = ReaderCastProfile()
+        profile.allocate(names: ["林晚", "顾沉"])
+        profile.manual[.named("顾沉")] = CastVoice(.suyingxue)
+        let hint = profile.voice(for: .named("林晚")).isFemale ? "他" : "她"
+        profile.allocate(names: [], hints: ["林晚": hint, "顾沉": "他"])
+        XCTAssertEqual(profile.voice(for: .named("林晚")).isFemale, hint == "她")
+        XCTAssertEqual(profile.voice(for: .named("顾沉")), .suyingxue)
+    }
+
+    func testSpeakerTagNeverCoversTheSentence() throws {
+        let height = ReaderSpeakerTag.height
+        func lines(_ y: CGFloat, count: Int = 2) -> [CGRect] {
+            (0..<count).map { CGRect(x: $0 == 0 ? 200 : 20, y: y + CGFloat($0) * 36, width: 150, height: 28) }
+        }
+        let above = try XCTUnwrap(ReaderSpeakerTag.spot(for: lines(300), top: 60, bottom: 800))
+        XCTAssertEqual(above.x, 200)
+        XCTAssertLessThan(above.y + height, 300)
+        for y in stride(from: CGFloat(60), through: 101, by: 1) {
+            let below = try XCTUnwrap(ReaderSpeakerTag.spot(for: lines(y), top: 60, bottom: 800))
+            XCTAssertEqual(below.x, 20)
+            XCTAssertGreaterThan(below.y, y + 36 + 28)
+        }
+        XCTAssertNil(ReaderSpeakerTag.spot(for: lines(60, count: 20), top: 60, bottom: 800))
+        XCTAssertNil(ReaderSpeakerTag.spot(for: [], top: 60, bottom: 800))
+    }
+
     func testCastKeepsNarratorOutOfDialogueAndHonorsManualChoice() async throws {
         let suite = "zhll-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
