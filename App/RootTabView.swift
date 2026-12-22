@@ -88,7 +88,7 @@ struct RootTabView: View {
                 .tabItem { Label("书架", systemImage: selection == .bookshelf ? "book.fill" : "book").environment(\.symbolVariants, .none) }
                 .tag(Tab.bookshelf)
 
-            ReadingNavigationStack { ExploreView() }
+            ReadingNavigationStack { DiscoverView() }
                 .tabItem { Label("发现", systemImage: "safari").environment(\.symbolVariants, .none) }
                 .tag(Tab.explore)
 

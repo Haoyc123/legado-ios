@@ -362,6 +362,8 @@ struct BookCoverArtwork: View {
     var bookURL: String?
     var width: CGFloat = 68
     var height: CGFloat = 96
+    /// 发现页的平面封面：没有书脊阴影。
+    var flat = false
 
     @State private var loadedImage: UIImage?
     private struct CoverInput: Equatable {
@@ -415,13 +417,13 @@ struct BookCoverArtwork: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: flat ? 5 : 4, style: .continuous))
         .overlay(alignment: .leading) {
-            Rectangle().fill(.black.opacity(0.15)).frame(width: max(2, width * 0.035))
+            if !flat { Rectangle().fill(.black.opacity(0.15)).frame(width: max(2, width * 0.035)) }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(.black.opacity(0.08), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: flat ? 5 : 4, style: .continuous)
+                .strokeBorder(flat ? Color.primary.opacity(0.08) : .black.opacity(0.08), lineWidth: 0.5)
         }
         .accessibilityHidden(true)
         .task(id: cacheKey) {

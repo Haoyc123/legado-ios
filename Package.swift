@@ -39,7 +39,7 @@ let package = Package(
             dependencies: ["LegadoCore"],
             path: "App/Features",
             exclude: [
-                "Explore/ExploreView.swift", "TTS", "Settings",
+                "Explore/ExploreView.swift", "Explore/DiscoverView.swift", "Explore/DiscoverListView.swift", "Explore/DiscoverBookSheet.swift", "Explore/DiscoverSourceListView.swift", "Explore/DiscoverCheckRunner.swift", "TTS", "Settings",
                 "Activity/CacheManagementView.swift", "Activity/FileManagementView.swift", "Activity/ReadingHistoryView.swift", "Activity/ReadingStatisticsView.swift",
                 "RSS/RSSAddBookView.swift", "RSS/RSSSourceDebugView.swift", "RSS/RSSSourceEditorView.swift", "RSS/RSSViews.swift", "RSS/RSSWebReaderView.swift",
                 "Sources/SourceManagementView.swift", "Sources/SourceDebugView.swift", "Sources/SourceLoginView.swift", "Sources/SourceEditorView.swift",
@@ -55,7 +55,7 @@ let package = Package(
             ],
             sources: [
                 "Activity/ReadingActivityModel.swift", "RSS/RSSLibraryModel.swift",
-                "Explore/ExploreSourceViewModel.swift",
+                "Explore/ExploreSourceViewModel.swift", "Explore/DiscoverCatalog.swift", "Explore/DiscoverCheck.swift", "Explore/DiscoverModel.swift",
                 "Rules/RuleSubscriptionModel.swift",
                 "Sources/SourceLibraryModel.swift", "Rules/ReplaceRuleLibraryModel.swift", "Search/SearchViewModel.swift",
                 "Books/BookLibraryModel.swift", "Books/BookDetailViewModel.swift",
