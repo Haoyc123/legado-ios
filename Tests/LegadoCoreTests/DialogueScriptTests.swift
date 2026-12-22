@@ -89,6 +89,23 @@ struct DialogueScriptTests {
         #expect(DialogueScript(text: text).voiceHints.isEmpty)
     }
 
+    @Test func pronounsInTheNarrationGiveHints() {
+        let text = """
+        “东西带来了吗？”林晚压低声音，朝街角看了一眼。
+        “带来了。”顾沉说，“你想好了？”
+        林晚没有立刻回答。她看着窗外的雨，看了很久。
+        顾沉皱起眉头，他把伞收了起来。
+        """
+        #expect(DialogueScript(text: text, names: ["林晚", "顾沉"]).voiceHints == ["林晚": "她", "顾沉": "他"])
+        let unclear = """
+        林晚看见门口站着一个男人。他没有说话。
+        林晚推开顾沉。他退了一步。
+        母亲虽然强势，可只要待在她身边，顾沉就很安心，她就像一把大伞。
+        林晚走在前面。他们跟了上去。
+        """
+        #expect(DialogueScript(text: unclear, names: ["林晚", "顾沉"]).voiceHints.isEmpty)
+    }
+
     @Test func contradictoryHintsRemainSuppressedEvenAcrossScenesAndAliases() {
         let text = """
         林安说：“天亮了。”

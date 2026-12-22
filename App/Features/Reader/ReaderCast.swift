@@ -73,6 +73,9 @@ struct ReaderCastProfile: Codable, Equatable {
             var saved = voiceHints ?? [:]
             for (name, hint) in hints where known.contains(name) && saved[name] == nil && saved.count < 256 {
                 saved[name] = hint
+                // An automatic voice was only a guess until now.
+                let role = Role.named(name)
+                if let voice = automatic[role]?.voice, voice.isFemale != (hint == "她") { automatic[role] = nil }
             }
             voiceHints = saved
         }
@@ -81,7 +84,7 @@ struct ReaderCastProfile: Codable, Equatable {
         for role in roles {
             if let voice = choice(for: role) ?? automatic[role]?.voice { counts[voice, default: 0] += 1 }
         }
-        // Existing roles never change when another chapter introduces a new character.
+        // Other roles never change when another chapter introduces a new character.
         for role in roles where choice(for: role) == nil && automatic[role]?.voice == nil {
             var choices = ZhLLVoice.castingOrder
             if case .named(let name) = role, let hint = voiceHints?[name] {

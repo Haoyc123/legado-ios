@@ -377,7 +377,64 @@ private struct SpeakerReader {
                 emit(start, end, identify(carried, line: line) ?? .dialogue)
             } else { emit(start, end, .narration) }
         }
+        learnHints(from: output.filter { $0.role == .narration }.map { body.substring(with: $0.range) })
         return output
+    }
+
+    // MARK: 他 or 她 in the narration
+
+    /// People without a name, and thoughts or perceptions whose content may be about somebody else.
+    private static let distractions = try! NSRegularExpression(pattern: #"""
+        男人|女人|男子|女子|男生|女生|男孩|女孩|少年|少女|老人|老头|老者|老太|姑娘|妇人|孩子|小孩|家伙|医生|护士|师[兄弟姐妹傅父]|師[兄弟姐妹傅父]
+        |[妈爸爹娘媽]|父亲|母亲|父親|母親|哥|姐|弟|妹|叔|婶|爷|奶|对方|對方|那人|有人|众人|眾人|别人|一[个個名位]人
+        |他|她|想|觉得|覺得|知道|发现|發現|看到|看见|看見|只见|瞧见|听|聽|说|說|问|問|告诉|告訴|以为|以為|记得|記得|怀疑|懷疑|担心|擔心|害怕|梦见|夢見
+        """#, options: .allowCommentsAndWhitespace)
+
+    /// 林晚没有回答。她看着窗外。 tells who 她 is, as long as nobody else was mentioned in between.
+    /// One stray pronoun does not decide: the other one has to be clearly rarer.
+    private mutating func learnHints(from narration: [String]) {
+        var votes: [String: [String: Int]] = [:]
+        for paragraph in narration {
+            if Task.isCancelled { return }
+            var subject: String?
+            // Whom each pronoun was used for so far. 母亲来了。林晚在她身边很安心，她… is still about the mother.
+            var owners: [String: String] = [:]
+            for clause in paragraph.components(separatedBy: Self.clauseEnds.union(Self.sentenceEnds)) {
+                let words = clause.trimmingCharacters(in: Self.padding)
+                guard !words.isEmpty else { continue }
+                let topic = topic(of: words)
+                if let topic, topic == "他" || topic == "她" {
+                    if let person = subject, owners[topic, default: person] == person,
+                       !["他们", "她们", "他們", "她們"].contains(where: words.contains) {
+                        votes[person, default: [:]][topic, default: 0] += 1
+                        owners[topic] = person
+                    } else { subject = nil }
+                    // Whoever else this clause mentions may be the next 他 or 她.
+                    if let mark = words.range(of: topic), isDistracting(String(words[mark.upperBound...]), besides: subject) { subject = nil }
+                } else if let topic {
+                    let rest = words.range(of: topic).map { words.replacingCharacters(in: $0, with: "，") } ?? words
+                    subject = isDistracting(rest, besides: topic) ? nil : topic
+                } else if isDistracting(words, besides: subject) { subject = nil }
+                for pronoun in ["他", "她"] where owners[pronoun] == nil && words.contains(pronoun) { owners[pronoun] = "" }
+            }
+        }
+        for (subject, count) in votes {
+            let name = canonical(subject)
+            guard voiceHints[name] == nil, !conflictingHints.contains(name) else { continue }
+            let she = count["她", default: 0], he = count["他", default: 0]
+            if max(she, he) > min(she, he) * 2 { voiceHints[name] = she > he ? "她" : "他" }
+        }
+    }
+
+    private func isDistracting(_ words: String, besides subject: String?) -> Bool {
+        Self.distractions.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)) != nil
+            || names.contains { $0 != subject && words.contains($0) }
+    }
+
+    private func canonical(_ subject: String) -> String {
+        var name = subject, seen = Set<String>()
+        while let target = aliases[name], !target.isEmpty, seen.insert(name).inserted { name = target }
+        return name
     }
 
     private mutating func infer(_ text: NSString, start: Int, end: Int, line: Int,
@@ -708,9 +765,7 @@ private struct SpeakerReader {
             byPronoun[person] = name
         } else {
             guard valid(person) else { return nil }
-            name = person
-            var seen = Set<String>()
-            while let target = aliases[name], !target.isEmpty, seen.insert(name).inserted { name = target }
+            name = canonical(person)
             if let hint = pronoun ? person : Self.titles[String(person.suffix(2))] {
                 noteHint(hint, for: name)
             }
