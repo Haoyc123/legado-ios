@@ -34,11 +34,11 @@ final class DiscoverCheckRunner: ObservableObject {
         }
         monitor.start(queue: DispatchQueue(label: "Legado.DiscoverNetwork"))
         resume()
-        // 从电脑上实测并行数用；书源里提到起点的不查。
+        // 从电脑上实测用：`-discover.skip 甲,乙` 跳过地址里带这些字的书源，`-discover.keepAwake 1` 不让屏幕自动锁。
         if ProcessInfo.processInfo.arguments.contains("-uiAutomationDiscoverCheck") {
-            start(candidates().filter { source in
-                (try? JSONEncoder().encode(source)).map { !String(decoding: $0, as: UTF8.self).contains("qidian") } ?? false
-            })
+            let skipped = (UserDefaults.standard.string(forKey: "discover.skip") ?? "").split(separator: ",").map(String.init)
+            UIApplication.shared.isIdleTimerDisabled = UserDefaults.standard.bool(forKey: "discover.keepAwake")
+            start(candidates().filter { source in !skipped.contains { source.id.contains($0) } })
         }
     }
 
@@ -68,6 +68,7 @@ final class DiscoverCheckRunner: ObservableObject {
             resume()
         case .background:
             isForeground = false
+            if model.isRunning { log("切到后台或锁屏，已查 \(model.state.run?.completed ?? 0) 个") }
             // 没有「继续处理」任务时，系统只多给一小会。
             if model.isRunning, continued == nil { beginAssertion() }
         default: break
@@ -199,5 +200,15 @@ final class DiscoverCheckRunner: ObservableObject {
         }
     }
 
-    private func log(_ message: String) { DiagnosticLog.shared.record(category: "发现检测", message: message) }
+    private func log(_ message: String) {
+        DiagnosticLog.shared.record(category: "发现检测", message: message)
+        // 诊断日志默认不开；从电脑上实测时另记一份，方便取回。
+        guard ProcessInfo.processInfo.arguments.contains("-uiAutomationDiscoverCheck") else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("discover-check.log")
+        let line = Data("\(Date().formatted(.iso8601)) \(message)\n".utf8)
+        guard let file = try? FileHandle(forWritingTo: url) else { return (try? line.write(to: url)) ?? () }
+        defer { try? file.close() }
+        _ = try? file.seekToEnd()
+        try? file.write(contentsOf: line)
+    }
 }
