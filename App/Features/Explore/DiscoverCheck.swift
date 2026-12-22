@@ -52,8 +52,9 @@ struct DiscoverSourceChecker: DiscoverChecking {
         }
         let report = await explorer.kinds(for: source)
         guard !Task.isCancelled else { return nil }
-        let columns = DiscoverColumns(kinds: report.kinds).all
-        result.columnCount = columns.count
+        let parsed = DiscoverColumns(kinds: report.kinds), columns = parsed.all
+        // 分男女频的只数一边，和首页看到的个数一致。
+        result.columnCount = max(parsed.visible(for: .male).count, parsed.visible(for: .female).count)
         guard !columns.isEmpty else { result.reason = .noColumns; return result }
         step()
 
@@ -146,6 +147,8 @@ final class DiscoverCheckModel: ObservableObject {
     /// 三步各记一格，供系统后台进度条用；久不动会被系统中止。
     @Published private(set) var stepCount = 0
     var onChange: (() -> Void)?
+    /// 切到后台后网页打不开，要用网页的书源先不查，留到回来再查，免得误判。
+    var allowsWebView: () -> Bool = { true }
 
     private let checker: any DiscoverChecking
     private let limits: Limits
@@ -233,7 +236,9 @@ final class DiscoverCheckModel: ObservableObject {
         worker = Task { [weak self] in
             await self?.drain(table, retry: false, generation: current)
             await self?.drain(table, retry: true, generation: current)
-            self?.finish(current)
+            guard let self, current == self.generation else { return }
+            let left = self.state.run.map { $0.remaining.count + $0.retrying.count } ?? 0
+            if left > 0 { self.suspend() } else { self.finish(current) }
         }
         onChange?()
     }
@@ -248,7 +253,7 @@ final class DiscoverCheckModel: ObservableObject {
     }
 
     private func drain(_ table: [String: BookSource], retry: Bool, generation current: Int) async {
-        guard current == generation, let run = state.run else { return }
+        guard current == generation, let run = state.run, !retry || run.remaining.isEmpty else { return }
         var pending = retry ? run.retrying : run.remaining
         let lanes = Dictionary(uniqueKeysWithValues: pending.compactMap { id in table[id].map { (id, DiscoverCheckLane($0)) } })
         var running: [String: DiscoverCheckLane] = [:]
@@ -259,13 +264,14 @@ final class DiscoverCheckModel: ObservableObject {
                     let lowMemory = freeMemory().map { $0 < limits.minimumFreeMemory } ?? false
                     let scripted = running.values.filter(\.isScripted).count
                     let web = running.values.filter(\.usesWebView).count
+                    let webViewsAllowed = allowsWebView()
                     let sites = Set(running.values.map(\.site))
                     // 脚本书源排不上时，跳过它先查后面的，不挡路。
                     guard let index = pending.firstIndex(where: { id in
                         guard let lane = lanes[id] else { return true }
                         return !sites.contains(lane.site)
                             && (!lane.isScripted || scripted < (lowMemory ? 1 : limits.scripted))
-                            && (!lane.usesWebView || web < limits.webView)
+                            && (!lane.usesWebView || (webViewsAllowed && web < limits.webView))
                     }) else { return }
                     let id = pending.remove(at: index)
                     guard let source = table[id], let lane = lanes[id] else { continue }

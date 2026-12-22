@@ -52,6 +52,12 @@
 		E71000000000000000000001 /* ExploreSourceViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000001 /* ExploreSourceViewModel.swift */; };
 		E71000000000000000000FD1 /* DiscoverCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD1 /* DiscoverCatalog.swift */; };
 		E71000000000000000000FD2 /* DiscoverCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD2 /* DiscoverCheck.swift */; };
+		E71000000000000000000FD8 /* DiscoverSourceListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD8 /* DiscoverSourceListView.swift */; };
+		E71000000000000000000FD7 /* DiscoverBookSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD7 /* DiscoverBookSheet.swift */; };
+		E71000000000000000000FD6 /* DiscoverListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD6 /* DiscoverListView.swift */; };
+		E71000000000000000000FD5 /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD5 /* DiscoverView.swift */; };
+		E71000000000000000000FD4 /* DiscoverCheckRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD4 /* DiscoverCheckRunner.swift */; };
+		E71000000000000000000FD3 /* DiscoverModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E72000000000000000000FD3 /* DiscoverModel.swift */; };
 		A1000000000000000000000C /* SourceDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* SourceDebugView.swift */; };
 		A1000000000000000000000D /* SourceLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* SourceLoginView.swift */; };
 		C7B100000000000000000003 /* SourceInteractionSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7F100000000000000000003 /* SourceInteractionSession.swift */; };
@@ -238,6 +244,12 @@
 		E72000000000000000000001 /* ExploreSourceViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreSourceViewModel.swift; sourceTree = "<group>"; };
 		E72000000000000000000FD1 /* DiscoverCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCatalog.swift; sourceTree = "<group>"; };
 		E72000000000000000000FD2 /* DiscoverCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCheck.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD8 /* DiscoverSourceListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverSourceListView.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD7 /* DiscoverBookSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverBookSheet.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD6 /* DiscoverListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverListView.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD5 /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD4 /* DiscoverCheckRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCheckRunner.swift; sourceTree = "<group>"; };
+		E72000000000000000000FD3 /* DiscoverModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverModel.swift; sourceTree = "<group>"; };
 		A2000000000000000000000D /* SourceDebugView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceDebugView.swift; sourceTree = "<group>"; };
 		A2000000000000000000000E /* SourceLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceLoginView.swift; sourceTree = "<group>"; };
 		C7F100000000000000000003 /* SourceInteractionSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceInteractionSession.swift; sourceTree = "<group>"; };
@@ -520,6 +532,12 @@
 				E72000000000000000000001 /* ExploreSourceViewModel.swift */,
 				E72000000000000000000FD1 /* DiscoverCatalog.swift */,
 				E72000000000000000000FD2 /* DiscoverCheck.swift */,
+				E72000000000000000000FD8 /* DiscoverSourceListView.swift */,
+				E72000000000000000000FD7 /* DiscoverBookSheet.swift */,
+				E72000000000000000000FD6 /* DiscoverListView.swift */,
+				E72000000000000000000FD5 /* DiscoverView.swift */,
+				E72000000000000000000FD4 /* DiscoverCheckRunner.swift */,
+				E72000000000000000000FD3 /* DiscoverModel.swift */,
 			);
 			path = Features/Explore;
 			sourceTree = "<group>";
@@ -978,6 +996,12 @@
 				E71000000000000000000001 /* ExploreSourceViewModel.swift in Sources */,
 				E71000000000000000000FD1 /* DiscoverCatalog.swift in Sources */,
 				E71000000000000000000FD2 /* DiscoverCheck.swift in Sources */,
+				E71000000000000000000FD8 /* DiscoverSourceListView.swift in Sources */,
+				E71000000000000000000FD7 /* DiscoverBookSheet.swift in Sources */,
+				E71000000000000000000FD6 /* DiscoverListView.swift in Sources */,
+				E71000000000000000000FD5 /* DiscoverView.swift in Sources */,
+				E71000000000000000000FD4 /* DiscoverCheckRunner.swift in Sources */,
+				E71000000000000000000FD3 /* DiscoverModel.swift in Sources */,
 				A1000000000000000000000C /* SourceDebugView.swift in Sources */,
 				A1000000000000000000000D /* SourceLoginView.swift in Sources */,
 				C7B100000000000000000003 /* SourceInteractionSession.swift in Sources */,

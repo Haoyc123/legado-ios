@@ -243,7 +243,7 @@ final class SourceLibraryModel: ObservableObject {
     private let repository: any BookSourceRepository
     private let importer = BookSourceImporter()
     private let importTransport: any HTTPTransport
-    private var hasLoadedSources = false
+    private(set) var hasLoadedSources = false
     private var loadTask: Task<Void, Error>?
     private var saveTask: Task<Result<Void, Error>, Never>?
     private var saveGeneration = 0

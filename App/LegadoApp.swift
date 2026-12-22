@@ -10,6 +10,10 @@ struct LegadoApp: App {
     @StateObject private var readingActivity: ReadingActivityModel
     @StateObject private var rssLibrary: RSSLibraryModel
     @StateObject private var ruleSubscriptions: RuleSubscriptionModel
+    @StateObject private var discover: DiscoverModel
+    @StateObject private var discoverRatings: DiscoverRatings
+    @StateObject private var discoverCheck: DiscoverCheckModel
+    @StateObject private var discoverRunner: DiscoverCheckRunner
     @State private var incomingBackupURL: URL?
 
     init() {
@@ -30,6 +34,17 @@ struct LegadoApp: App {
             : ReadingActivityModel.live())
         _rssLibrary = StateObject(wrappedValue: RSSLibraryModel.live())
         _ruleSubscriptions = StateObject(wrappedValue: RuleSubscriptionModel())
+        let files = FileManager.default
+        let caches = files.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Discover", isDirectory: true)
+        let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Legado", isDirectory: true)
+        _discover = StateObject(wrappedValue: demo ? DemoContent.discover() : DiscoverModel(directory: caches))
+        _discoverRatings = StateObject(wrappedValue: demo
+            ? DiscoverRatings(fileURL: nil) { _ in nil }
+            : DiscoverRatings(fileURL: caches.appendingPathComponent("ratings.json")))
+        let check = demo ? DiscoverCheckModel(fileURL: nil, checker: DemoContent.Checker())
+            : DiscoverCheckModel(fileURL: support.appendingPathComponent("discover-check.json"))
+        _discoverCheck = StateObject(wrappedValue: check)
+        _discoverRunner = StateObject(wrappedValue: DiscoverCheckRunner(model: check))
     }
 
     var body: some Scene {
@@ -41,11 +56,19 @@ struct LegadoApp: App {
                 .environmentObject(readingActivity)
                 .environmentObject(rssLibrary)
                 .environmentObject(ruleSubscriptions)
+                .environmentObject(discover)
+                .environmentObject(discoverRatings)
+                .environmentObject(discoverCheck)
+                .environmentObject(discoverRunner)
                 .task {
                     // Load books and sources in parallel so the bookshelf renders immediately.
                     async let initialBooks: Void = bookLibrary.load()
                     async let initialSources: Void = sourceLibrary.load()
                     _ = await (initialBooks, initialSources)
+                    // 书源没读出来时不续，否则会把没查的都当成已删除。
+                    if sourceLibrary.hasLoadedSources {
+                        discoverRunner.activate { [sourceLibrary] in DiscoverModel.candidates(sourceLibrary.sources) }
+                    }
 
                     if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-uiAutomationImportURL"),
                        ProcessInfo.processInfo.arguments.indices.contains(index + 1),
@@ -89,6 +112,7 @@ struct LegadoApp: App {
                 }
                 .onChange(of: scenePhase) { phase in
                     if phase == .background { AppDiagnostics.shared.flushBeforeSuspension() }
+                    discoverRunner.scenePhaseChanged(phase)
                 }
                 .onOpenURL { url in
                     Task {

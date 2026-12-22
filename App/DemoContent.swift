@@ -1,6 +1,34 @@
 import Foundation
 
 enum DemoContent {
+    /// 演示模式的发现页：用上面的示例书源和书，不联网。
+    @MainActor static func discover() -> DiscoverModel {
+        let defaults = UserDefaults(suiteName: "discover.demo") ?? .standard
+        defaults.removePersistentDomain(forName: "discover.demo")
+        return DiscoverModel(loader: Loader(), defaults: defaults, directory: nil, initialShown: sources.prefix(2).map(\.id))
+    }
+
+    private struct Loader: DiscoverLoading {
+        let live = DiscoverLoader()
+        func columns(of source: BookSource) async -> (columns: DiscoverColumns, infoMap: [String: String], error: String?) {
+            await live.columns(of: source)
+        }
+        func books(of source: BookSource, column: DiscoverColumn, page: Int, infoMap: [String: String]) async -> (books: [SearchBook], error: String?) {
+            (page == 1 ? exploreBooks : [], nil)
+        }
+    }
+
+    struct Checker: DiscoverChecking {
+        func check(_ source: BookSource, attempt: Int, step: @escaping @Sendable () -> Void) async -> DiscoverCheckResult? {
+            guard (try? await Task.sleep(nanoseconds: 800_000_000)) != nil else { return nil }
+            var result = DiscoverCheckResult()
+            result.columnCount = source.exploreUrl == nil ? 0 : 3
+            result.hasIntro = true
+            if source.exploreUrl == nil { result.reason = .noColumns }
+            return result
+        }
+    }
+
     static let sources: [BookSource] = {
         var classic = BookSource(bookSourceUrl: "https://classic.example", bookSourceName: "经典文学馆")
         classic.bookSourceGroup = "文学"

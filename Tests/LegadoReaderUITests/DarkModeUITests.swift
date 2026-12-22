@@ -54,7 +54,7 @@ final class DarkModeUITests: XCTestCase {
             XCTAssertTrue(tab.isHittable, "Tab \(title) should be interactive after exiting book")
         }
         app.tabBars.buttons["发现"].tap()
-        XCTAssertTrue(app.staticTexts["下一本好书，在这里遇见"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["explore.search"].waitForExistence(timeout: 10))
         app.tabBars.buttons["书架"].tap()
         XCTAssertTrue(app.staticTexts["阅读，让时间有了形状"].waitForExistence(timeout: 10))
     }
@@ -101,10 +101,10 @@ final class DarkModeUITests: XCTestCase {
         continueAfterFailure = false
         let app = launch(["-themeMode", "2"])
         XCTAssertTrue(app.tabBars.buttons["书架"].waitForExistence(timeout: 20))
-        for (tab, heading) in [("书架", "阅读，让时间有了形状"), ("发现", "下一本好书，在这里遇见"),
+        for (tab, heading) in [("书架", "阅读，让时间有了形状"), ("发现", "搜索书名或作者"),
                                ("统计", "每一页，都算数"), ("我的", "按照你的方式阅读")] {
             app.tabBars.buttons[tab].tap()
-            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5))
+            XCTAssertTrue((tab == "发现" ? app.buttons[heading] : app.staticTexts[heading]).waitForExistence(timeout: 5))
             if tab == "统计" {
                 let today = app.otherElements["statistics.todayCard"]
                 XCTAssertTrue(today.waitForExistence(timeout: 5))

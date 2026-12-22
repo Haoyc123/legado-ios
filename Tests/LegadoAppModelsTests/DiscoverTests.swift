@@ -124,6 +124,116 @@ struct DiscoverTests {
         #expect(model.state.results["https://good.example"]?.passed == true)
     }
 
+    @Test func webViewSourcesWaitUntilTheAppIsBackInTheForeground() async {
+        let checker = FakeChecker(delay: 0)
+        let model = DiscoverCheckModel(fileURL: nil, checker: checker)
+        var web = source("web")
+        web.ruleContent = ContentRule()
+        web.ruleContent?.webJs = "document.title"
+        let sources = [web, source("a"), source("b")]
+        model.allowsWebView = { false }
+        model.start(sources)
+        await model.waitUntilIdle()
+        #expect(!model.isRunning && model.state.run?.remaining == [web.id] && model.state.run?.stoppedByUser == false)
+        model.allowsWebView = { true }
+        model.resumeIfNeeded(sources)
+        await model.waitUntilIdle()
+        #expect(model.state.run == nil && model.state.results.count == 3)
+        #expect(checker.finished("https://a.example") == 1)
+    }
+
+    // MARK: 首页
+
+    @Test func shownSourcesKeepTheirOrderAndRespectDisabledOnes() throws {
+        let defaults = try scratchDefaults()
+        let model = DiscoverModel(loader: FakeLoader(), defaults: defaults, directory: nil)
+        #expect(model.shown(in: DiscoverModel.candidates([])).map(\.bookSourceName) == ["七猫", "晋江", "书旗"])
+        var off = source("off"), hidden = source("hidden")
+        off.enabled = false
+        hidden.enabledExplore = false
+        let library = [source("a"), off, hidden]
+        for item in library { model.setShown(true, id: item.id) }
+        #expect(model.shown(in: DiscoverModel.candidates(library)).map(\.bookSourceName) == ["七猫", "晋江", "书旗", "a"])
+        // 拖动只重排看得见的，停用的留在原位，重新启用后还在。
+        model.reorder([source("a").id] + DiscoverBuiltIn.sources.map(\.id))
+        off.enabled = true
+        let reopened = DiscoverModel(loader: FakeLoader(), defaults: defaults, directory: nil)
+        #expect(reopened.shown(in: DiscoverModel.candidates([source("a"), off])).map(\.bookSourceName) == ["a", "七猫", "晋江", "书旗", "off"])
+    }
+
+    @Test func pagesAreCachedForTheDayAndSurviveFailures() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let loader = FakeLoader(), day = Clock()
+        let source = source("shop"), defaults = try scratchDefaults()
+        let model = DiscoverModel(loader: loader, defaults: defaults, directory: folder) { day.now }
+        await model.loadColumns(of: source)
+        let column = try #require(model.selectedColumn(of: source))
+        #expect(column.title == "月榜")
+        async let first: Void = model.loadPage(column, of: source)
+        async let second: Void = model.loadPage(column, of: source)
+        _ = await (first, second)
+        #expect(loader.pageLoads == 1 && model.page(column, of: source)?.books.count == 1)
+        model.flush()
+
+        let reopened = DiscoverModel(loader: loader, defaults: defaults, directory: folder) { day.now }
+        await reopened.loadColumns(of: source)
+        await reopened.loadPage(column, of: source)
+        #expect(loader.pageLoads == 1 && loader.columnLoads == 1)
+
+        day.now = day.now.addingTimeInterval(86_400)
+        loader.fails = true
+        await reopened.loadColumns(of: source)
+        await reopened.loadPage(column, of: source)
+        #expect(loader.pageLoads == 2 && loader.columnLoads == 2)
+        #expect(reopened.page(column, of: source)?.books.count == 1)
+        #expect(reopened.error(column, of: source) == nil && reopened.errors[source.id] == nil)
+    }
+
+    @Test func ratingPageIsParsed() {
+        let html = #"<div><span>9.3</span><em>分</em><p>作品评分</p></div> <div><span>69.7</span> <em>万人</em><p>正在阅读</p></div>"#
+        let rating = DiscoverRatings.parse(html)
+        #expect(rating?.score == "9.3" && rating?.readers == "69.7万人")
+        #expect(DiscoverRatings.parse("<p>没有了</p>") == nil)
+    }
+
+    // MARK: 找能读的书源
+
+    @Test func finderSkipsWrongBooksAndUnreadableSources() async throws {
+        let sources = ["wrong", "dead", "good", "late"].map { name -> BookSource in
+            var value = source(name)
+            value.searchUrl = "/s"
+            return value
+        }
+        func hit(_ index: Int, _ name: String, _ author: String) -> SourceSearchOutcome {
+            let id = sources[index].id
+            return .init(sourceID: id, books: [.init(bookURL: id + "/1", origin: id, originName: id, type: 0, name: name, author: author)], diagnostics: [])
+        }
+        let outcomes = [hit(0, "长夜", "别人"), hit(1, "长夜", "林舟"), hit(2, "长夜（完结）", "作者：林舟 著"), hit(3, "长夜", "林舟")]
+        let finder = DiscoverBookFinder(secondsPerCandidate: 0.05) { name, _ in
+            #expect(name == "长夜")
+            return AsyncStream { stream in outcomes.forEach { stream.yield($0) }; stream.finish() }
+        }
+        let item = SearchBook(bookURL: "/x", origin: "o", originName: "o", type: 0, name: "长夜（番外）", author: "林舟")
+        finder.start(item, sources: sources) { book, source in
+            if source.bookSourceName != "good" { try? await Task.sleep(nanoseconds: 5_000_000_000); return nil }
+            return BookDetailViewModel(searchBook: book, source: source)
+        }
+        try await wait { finder.state == .found }
+        #expect(finder.match?.source.bookSourceName == "good")
+        try await wait { finder.completed == 4 }
+        #expect(finder.otherCount == 2)
+
+        finder.start(item, sources: sources) { _, _ in nil }
+        try await wait { finder.state == .notFound }
+        finder.stop()
+    }
+
+    private func scratchDefaults() throws -> UserDefaults {
+        let name = "discover.\(UUID().uuidString)"
+        return try #require(UserDefaults(suiteName: name))
+    }
+
     @Test func checkerReadsColumnBookDirectoryAndFirstChapter() async {
         var value = source("full")
         value.exploreUrl = "空榜::/empty\n月榜::/list"
@@ -170,6 +280,24 @@ struct DiscoverTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         Issue.record("等待超时")
+    }
+}
+
+private final class Clock: @unchecked Sendable { var now = Date() }
+
+private final class FakeLoader: DiscoverLoading, @unchecked Sendable {
+    var fails = false
+    private(set) var columnLoads = 0, pageLoads = 0
+
+    func columns(of source: BookSource) async -> (columns: DiscoverColumns, infoMap: [String: String], error: String?) {
+        columnLoads += 1
+        return (DiscoverColumns(kinds: fails ? [] : [.init(title: "月榜", url: "/a"), .init(title: "完结", url: "/b")]), [:], fails ? "断网" : nil)
+    }
+
+    func books(of source: BookSource, column: DiscoverColumn, page: Int, infoMap: [String: String]) async -> (books: [SearchBook], error: String?) {
+        pageLoads += 1
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        return fails ? ([], "断网") : ([.init(bookURL: "/1", origin: source.id, originName: "", type: 0, name: "书")], nil)
     }
 }
 
