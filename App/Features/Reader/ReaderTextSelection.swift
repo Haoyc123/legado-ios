@@ -151,6 +151,13 @@ struct ReaderTextFragment {
                                    anchorRect: .zero, existingBookmark: bookmark)
     }
 
+    func isLastLine(_ rect: CGRect) -> Bool {
+        guard manager.numberOfGlyphs > 0 else { return false }
+        let last = manager.numberOfGlyphs - 1
+        guard manager.textContainer(forGlyphAt: last, effectiveRange: nil) === container else { return false }
+        return rect.midY > manager.lineFragmentRect(forGlyphAt: last, effectiveRange: nil).minY + origin.y
+    }
+
     func rectangles(for source: NSRange) -> [CGRect] {
         guard let storage = manager.textStorage, source.location >= 0, source.length > 0,
               source.location <= text.utf16.count - source.length else { return [] }
@@ -209,9 +216,12 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
     static func spokenPath(_ range: NSRange, in fragments: [ReaderTextFragment], lineSpacing: Double) -> UIBezierPath {
         let spacingBelowLine = max(CGFloat(lineSpacing) - 3, 0)
         let path = UIBezierPath()
-        for var rect in fragments.flatMap({ $0.rectangles(for: range) }) {
-            rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2)
-            path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+        for fragment in fragments {
+            for var rect in fragment.rectangles(for: range) {
+                // The last line of a chapter has no spacing below it.
+                if !fragment.isLastLine(rect) { rect.size.height = max(rect.height - spacingBelowLine, rect.height / 2) }
+                path.append(UIBezierPath(roundedRect: rect, cornerRadius: 4))
+            }
         }
         return path
     }
@@ -227,7 +237,10 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         let path = Self.spokenPath(spokenSentence.range, in: visible, lineSpacing: lineSpacing)
         if speakerTag.isShowing {
             let opening = NSRange(location: spokenSentence.range.location, length: min(spokenSentence.range.length, 1))
-            speakerTag.place(above: visible.lazy.compactMap { $0.rectangles(for: opening).first }.first, in: view)
+            // A sentence which began on the page before keeps its tag above the first line on this one.
+            let line = visible.lazy.compactMap { $0.rectangles(for: opening).first }.first
+                ?? visible.lazy.compactMap { $0.rectangles(for: spokenSentence.range).first }.first
+            speakerTag.place(above: line, in: view)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -242,7 +255,7 @@ final class ReaderSelectionController: NSObject, UIGestureRecognizerDelegate {
         spokenSentence = configuration.spokenRange.map { (configuration.chapterIndex, $0) }
         spoken.fillColor = Self.spokenColor(configuration).cgColor
         lineSpacing = configuration.lineSpacing
-        speakerTag.update(configuration.speakerCue, animated: !configuration.isEInkMode)
+        speakerTag.update(configuration.speakerCue)
         drawSpokenSentence()
         onChange = configuration.onSelectionChange
         press.isEnabled = configuration.isSelectable && !configuration.holdsDisplayedPage

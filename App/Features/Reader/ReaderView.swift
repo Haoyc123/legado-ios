@@ -849,6 +849,14 @@ struct ReaderView: View {
                         .offset(x: layout.controls.midX - proxy.size.width / 2)
                 }
             ))
+            .overlay(alignment: .bottom) {
+                ReaderReturnToVoiceButton(
+                    viewport: speechViewport,
+                    isEnabled: pageAnimation == 3 && speech.hasActivePlayback && !showsReaderMenu && textSelection == nil,
+                    isNight: isNightChrome, isEInk: isEInkChrome
+                )
+                .padding(.bottom, 34)
+            }
             .overlay {
                 ReaderListenDock(
                     leading: layout.controls.minX + 14,
@@ -1115,7 +1123,7 @@ struct ReaderView: View {
                 onPositionChanged: { index, position in
                     if index != model.currentIndex {
                         // The voice keeps its chapter while the reader looks around.
-                        guard !speech.isSpeaking, !speech.awaitsContinuation else { return }
+                        guard !speech.hasActivePlayback, !speech.awaitsContinuation else { return }
                         saveChapterBoundary()
                         guard model.updateContinuousPosition(chapter: index) else { return }
                         stopSpeechIfNeeded()
@@ -1125,7 +1133,8 @@ struct ReaderView: View {
                     if readerPosition != resolved { readerPosition = resolved }
                 },
                 onRetainChapters: { model.retainContinuousChapters($0) },
-                onOpenComments: openChapterComments
+                onOpenComments: openChapterComments,
+                onSpeak: speak
             )
         } else {
             readerTextConfiguration(spreadGap: spreadGap, confinesTurn: confinesTurn)
@@ -1485,6 +1494,7 @@ struct ReaderView: View {
             spokenRange: spokenRange,
             speechPosition: speechPagePosition,
             speakerCue: speech.speakerCue,
+            isVoiceActive: speech.hasActivePlayback,
             speechViewport: speechViewport,
             selection: textSelection,
             onSelectionChange: updateSelection
@@ -1953,7 +1963,7 @@ struct ReaderView: View {
     }
 
     @ViewBuilder private func listenCapsule(side: ReaderListenSide) -> some View {
-        if !model.hasImageContent, speech.hasActivePlayback || showsReaderMenu {
+        if !model.hasImageContent, showsReaderMenu {
             ReaderListenCapsule(
                 isActive: speech.hasActivePlayback,
                 isPlaying: speech.isSpeaking,
@@ -3531,19 +3541,6 @@ struct ReaderView: View {
                     }
                 }
 
-                Section("朗读") {
-                    Button(action: openCastSettings) {
-                        HStack {
-                            Text("朗读设置").foregroundStyle(Color.primary)
-                            Spacer()
-                            Text(cast.profile.enabled ? "多人朗读" : zhLLVoice.name).foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("reader.cast")
-                    .disabled(castLoad != nil || speech.awaitsContinuation)
-                }
-
                 Section("操作") {
                     if model.hasImageContent {
                         comicModePicker
@@ -3968,12 +3965,7 @@ struct ReaderView: View {
             castEdit = (speech.castPosition ?? readerPosition, speech.isSpeaking, model.chapterLoadGeneration)
             if speech.isSpeaking { speech.togglePlaybackPause() }
         }
-        if activeSheet == .settings {
-            pendingSheetTransition = .sheet(.cast)
-            activeSheet = nil
-        } else {
-            activeSheet = .cast
-        }
+        activeSheet = .cast
     }
 
     private func closeCastSettings(changed: Bool) {
@@ -4084,6 +4076,27 @@ struct ReaderView: View {
             return
         }
         moveSpeechToChapter(direction: 1)
+    }
+
+    /// Moves the voice to a paragraph which the reader found while scrolling.
+    private func speak(chapter: Int, from position: Int) {
+        guard speech.hasActivePlayback else { return }
+        if chapter != model.currentIndex {
+            castLoad?.cancel()
+            castLoad = nil
+            speechChapterLoad?.task.cancel()
+            saveChapterBoundary()
+            readerJumpPosition = nil
+            guard model.updateContinuousPosition(chapter: chapter) else { return }
+        }
+        readerPosition = position
+        saveProgress()
+        if speech.isPaused { speech.togglePlaybackPause() }
+        speech.restartWhenReady {
+            guard chapter == model.currentIndex else { return }
+            configureSpeech()
+            startConfiguredSpeech(from: position)
+        }
     }
 
     private func moveSpeechToChapter(direction: Int) {

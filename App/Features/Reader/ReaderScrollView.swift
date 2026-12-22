@@ -12,6 +12,8 @@ struct ReaderScrollView: UIViewRepresentable {
     let onPositionChanged: (Int, Int) -> Void
     let onRetainChapters: (Set<Int>) -> Void
     let onOpenComments: (Int) -> Void
+    /// Reads aloud from a position in a chapter.
+    let onSpeak: (Int, Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -27,6 +29,7 @@ struct ReaderScrollView: UIViewRepresentable {
     static func dismantleUIView(_ view: ReaderScrollCollectionView, coordinator: Coordinator) {
         coordinator.displayLink?.invalidate()
         coordinator.glide.cancel()
+        coordinator.paragraphPlayer.hide(animated: false)
         view.viewportChanged = nil
     }
 
@@ -42,6 +45,16 @@ struct ReaderScrollView: UIViewRepresentable {
         let glide = ReaderScrollGlide()
         private var followed: (chapter: Int, range: NSRange)?
         private var lastBrowsed: CFTimeInterval = -.infinity
+        let paragraphPlayer = ReaderParagraphPlayer()
+        /// The reader scrolled away from the voice, so the page no longer follows it.
+        private var isAway = false {
+            didSet {
+                guard isAway != oldValue, let viewport = parent.configuration.speechViewport else { return }
+                let value = isAway
+                // Scrolling can be reported while SwiftUI updates the view.
+                DispatchQueue.main.async { viewport.isAway = value }
+            }
+        }
         private var lastTimestamp: CFTimeInterval = 0
         private var styleKey: (shared: String, highlights: [Int: [ReaderHighlightSpan]])?
         private var viewportHeight: CGFloat = 0
@@ -92,6 +105,12 @@ struct ReaderScrollView: UIViewRepresentable {
             link.add(to: .main, forMode: .common)
             displayLink = link
             view = collection
+            paragraphPlayer.play = { [weak self] target in
+                guard let self else { return }
+                self.lastBrowsed = -.infinity
+                self.isAway = false
+                self.parent.onSpeak(target.chapter, target.position)
+            }
             return collection
         }
 
@@ -116,6 +135,7 @@ struct ReaderScrollView: UIViewRepresentable {
                 view.setContentOffset(CGPoint(x: 0, y: y), animated: true)
             }
             config.speechViewport?.visibleText = { [weak self] in self?.visibleText(in: $0) }
+            config.speechViewport?.returnToVoice = { [weak self] in self?.returnToVoice() }
             if wasLoadingAhead, !parent.loadingAhead { requestedAhead = nil }
             if wasLoadingBehind, !parent.loadingBehind { requestedBehind = nil }
             wasLoadingAhead = parent.loadingAhead
@@ -260,8 +280,12 @@ struct ReaderScrollView: UIViewRepresentable {
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             selectionController.drawSpokenSentence()
-            if isBrowsing(scrollView) { lastBrowsed = CACurrentMediaTime() }
+            if isBrowsing(scrollView) {
+                lastBrowsed = CACurrentMediaTime()
+                markParagraph(in: scrollView)
+            }
             guard !applying else { return }
+            if parent.configuration.spokenRange != nil, isAway || isBrowsing(scrollView) { isAway = !showsSpokenSentence(in: scrollView) }
             #if DEBUG
             if let offset = awaitingDecelerationOffset, scrollView.isDecelerating,
                abs(scrollView.contentOffset.y - offset) > 0.5 {
@@ -275,10 +299,15 @@ struct ReaderScrollView: UIViewRepresentable {
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { glide.cancel() }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-            if !decelerate { scheduleReport() }
+            if !decelerate { stoppedBrowsing() }
         }
 
-        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleReport() }
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { stoppedBrowsing() }
+
+        private func stoppedBrowsing() {
+            paragraphPlayer.settle(isEInk: parent.configuration.isEInkMode)
+            scheduleReport()
+        }
 
         private func scheduleReport() {
             guard !reporting else { return }
@@ -417,12 +446,65 @@ struct ReaderScrollView: UIViewRepresentable {
         /// before it stays on screen. A reader who scrolled away is left alone.
         private func followSpeech(in view: ReaderScrollCollectionView) {
             let config = parent.configuration
-            guard let range = config.spokenRange else { followed = nil; return }
+            guard let range = config.spokenRange else {
+                followed = nil
+                // Between two chapters the voice is only waiting.
+                if !config.isVoiceActive { isAway = false }
+                if !config.isVoiceActive { paragraphPlayer.hide(animated: false) }
+                return
+            }
             guard followed?.chapter != parent.activeIndex || followed?.range != range,
                   let sentence = sentenceFrame(range, chapter: parent.activeIndex) else { return }
             followed = (parent.activeIndex, range)
-            guard !isBrowsing(view), !selectionController.isActive,
+            // The voice may have read on to the text which is on screen.
+            if isAway, sentence.intersects(view.bounds) { isAway = false }
+            guard !isAway, !isBrowsing(view), !selectionController.isActive,
                   CACurrentMediaTime() - lastBrowsed > ReaderFollowZone.browsingPause else { return }
+            follow(sentence, in: view)
+        }
+
+        private func returnToVoice() {
+            guard let view, let range = parent.configuration.spokenRange,
+                  let sentence = sentenceFrame(range, chapter: parent.activeIndex) else { return }
+            // Stops a page which is still moving.
+            view.setContentOffset(view.contentOffset, animated: false)
+            paragraphPlayer.hide(animated: false)
+            lastBrowsed = -.infinity
+            isAway = false
+            follow(sentence, in: view)
+        }
+
+        /// Marks the paragraph at the middle of the screen, where the button points.
+        private func markParagraph(in view: UIScrollView) {
+            let config = parent.configuration
+            guard config.isVoiceActive, !selectionController.isActive else { return }
+            paragraphPlayer.show(paragraph(at: ReaderParagraphPlayer.pointer(in: view)), in: view,
+                                 isDark: config.usesDarkPaper, isEInk: config.isEInkMode)
+        }
+
+        private func paragraph(at y: CGFloat) -> ReaderParagraphPlayer.Target? {
+            guard let view, let layout = view.collectionViewLayout as? ReaderContinuousLayout,
+                  let row = layout.row(at: y), blocks.indices.contains(row), layout.frames.indices.contains(row) else { return nil }
+            let block = blocks[row], chapter = block.chapter
+            guard chapter.chapter.error == nil, chapter.manager.numberOfGlyphs > 0 else { return nil }
+            let glyph = chapter.manager.glyphIndex(for: CGPoint(x: 0, y: y - layout.frames[row].minY + block.top), in: chapter.container)
+            let character = chapter.manager.characterIndexForGlyph(at: min(glyph, chapter.manager.numberOfGlyphs - 1))
+            guard character >= chapter.bodyStart else { return nil }
+            let text = chapter.chapter.content as NSString
+            let offset = chapter.inline.sourceOffset(character - chapter.bodyStart)
+            guard offset < text.length else { return nil }
+            var range = text.paragraphRange(for: NSRange(location: offset, length: 0))
+            func isBlank(_ index: Int) -> Bool {
+                UnicodeScalar(text.character(at: index)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            }
+            while range.length > 0, isBlank(range.location) { range.location += 1; range.length -= 1 }
+            while range.length > 0, isBlank(NSMaxRange(range) - 1) { range.length -= 1 }
+            guard range.length > 0, let frame = sentenceFrame(range, chapter: chapter.chapter.id) else { return nil }
+            return .init(chapter: chapter.chapter.id, position: range.location, frame: frame)
+        }
+
+        private func follow(_ sentence: CGRect, in view: ReaderScrollCollectionView) {
+            let config = parent.configuration
             let zone = ReaderFollowZone(view: view)
             guard let y = zone.offset(for: sentence, from: view.contentOffset.y) else { return }
             reflowAnchor = nil

@@ -218,6 +218,8 @@ struct ReaderTextView: UIViewRepresentable {
     /// Where the voice is in the paged text. It moves on within a sentence that continues on the next page.
     var speechPosition: Int?
     var speakerCue: ReaderSpeechController.SpeakerCue?
+    /// Reading aloud, paused or preparing the next chapter.
+    var isVoiceActive = false
     var speechViewport: ReaderSpeechViewport?
     var selection: ReaderTextSelection?
     var onSelectionChange: (ReaderTextSelection?) -> Void = { _ in }

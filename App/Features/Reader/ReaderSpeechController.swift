@@ -826,6 +826,7 @@ extension ReaderSpeechController {
         isSpeaking = true
         isPaused = false
         speaker = namesSpeakers ? part.line.role.label : nil
+        announceSpeaker(of: part)
         castPosition = part.line.offset
         currentSegmentIndex = castIndex
         beginContinuationBackgroundTask()
@@ -841,7 +842,6 @@ extension ReaderSpeechController {
                 player.delegate = self
                 audioPlayer = player
                 guard player.play() else { throw CocoaError(.fileReadCorruptFile) }
-                announceSpeaker(of: part)
                 endContinuationBackgroundTask()
                 updateNowPlaying()
                 prepareFollowingPart()
