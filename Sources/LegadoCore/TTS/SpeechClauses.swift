@@ -6,7 +6,7 @@ struct SpeechPacing: Equatable, Sendable {
     var speed = 0.8
     var sentence = 0.6
     /// Zero leaves commas to the model instead of reading the parts separately.
-    var comma = 0.25
+    var comma = 0.3
     /// Between “她问：” and the words it introduces.
     var quotation = 0.4
     var paragraph = 0.9
@@ -35,9 +35,9 @@ struct SpeechPacing: Equatable, Sendable {
         var pacing = Self()
         for field in Field.allCases {
             guard let value = (defaults.object(forKey: field.rawValue) as? NSNumber)?.doubleValue, value.isFinite else { continue }
-            pacing[keyPath: field.path] = min(max(value, field.range.lowerBound), field.range.upperBound)
-            // Speeds have one decimal. A former 0.85 becomes the slower 0.8.
-            if field == .speed { pacing.speed = (pacing.speed * 10).rounded(.toNearestOrEven) / 10 }
+            let clamped = min(max(value, field.range.lowerBound), field.range.upperBound)
+            // Values have one decimal. A former speed of 0.85 becomes the slower 0.8, a rest of 0.25 the longer 0.3.
+            pacing[keyPath: field.path] = (clamped * 10).rounded(field == .speed ? .toNearestOrEven : .toNearestOrAwayFromZero) / 10
         }
         return pacing
     }

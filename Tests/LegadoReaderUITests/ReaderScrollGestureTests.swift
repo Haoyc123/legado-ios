@@ -209,6 +209,14 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertTrue(awake.exists)
         XCTAssertTrue(app.steppers["pacing.zhLLQuotationPause"].label.hasPrefix("对白停顿"))
         XCTAssertTrue(app.steppers["pacing.zhLLParagraphPause"].label.hasPrefix("段落停顿"))
+        XCTAssertLessThan(app.buttons["恢复默认"].frame.maxX, app.buttons["试听"].frame.minX)
+        let comma = app.steppers["pacing.zhLLCommaPause"]
+        let before = comma.label
+        comma.buttons.element(boundBy: 1).tap()
+        XCTAssertNotEqual(comma.label, before)
+        XCTAssertNotNil(comma.label.range(of: #"：\d\.\d 秒$"#, options: .regularExpression))
+        app.buttons["恢复默认"].tap()
+        XCTAssertEqual(comma.label, "逗号停顿：0.3 秒")
         for removed in ["按页朗读", "忽略音频焦点", "导航/提示中断后自动续播"] { XCTAssertFalse(app.switches[removed].exists, removed) }
         attachScreenshot(app)
         app.buttons["多人朗读"].firstMatch.tap()

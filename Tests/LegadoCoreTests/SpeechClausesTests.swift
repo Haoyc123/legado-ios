@@ -41,7 +41,7 @@ struct SpeechClausesTests {
         let pacing = SpeechPacing()
         #expect(pacing.pause(after: "他推开门。", before: "天亮了。") == 0.6)
         #expect(pacing.pause(after: "“快走！”", before: "“好。”") == 0.6)
-        #expect(pacing.pause(after: "“走吧，”", before: "他说。") == 0.25)
+        #expect(pacing.pause(after: "“走吧，”", before: "他说。") == 0.3)
         #expect(pacing.pause(after: "她问：", before: "“你是谁？”", changesSpeaker: true) == 0.4)
         #expect(pacing.pause(after: "她喊", before: "“走！”", changesSpeaker: true) == 0.4)
         #expect(pacing.pause(after: "“你是谁？”", before: "没有人回答。", changesSpeaker: true) == 0.6)
@@ -49,7 +49,7 @@ struct SpeechClausesTests {
         #expect(pacing.pause(after: "天亮了。", before: "“走吧。”", changesSpeaker: true, startsParagraph: true) == 0.9)
         #expect(pacing.pause(after: "第三章 渡口", before: "雨停了。", startsParagraph: true) == 0.9)
         #expect(pacing.pause(after: "天亮了。", before: nil) == 0.6)
-        #expect(pacing.pause(after: "他慢慢地", before: nil) == 0.25)
+        #expect(pacing.pause(after: "他慢慢地", before: nil) == 0.3)
     }
 
     @Test func phrasesEndAtCommasWithoutLeavingALoneCharacter() {
@@ -72,6 +72,11 @@ struct SpeechClausesTests {
         #expect(SpeechPacing.stored(in: defaults) == pacing)
         defaults.set(9, forKey: SpeechPacing.Field.speed.rawValue)
         #expect(SpeechPacing.stored(in: defaults).speed == 1.5)
+        // Values saved before one decimal was the rule.
+        defaults.set(0.85, forKey: SpeechPacing.Field.speed.rawValue)
+        defaults.set(0.25, forKey: SpeechPacing.Field.comma.rawValue)
+        #expect(SpeechPacing.stored(in: defaults).speed == 0.8)
+        #expect(SpeechPacing.stored(in: defaults).comma == 0.3)
     }
 
     @Test func linesKnowWhereAParagraphStarts() {

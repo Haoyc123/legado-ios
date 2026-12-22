@@ -65,18 +65,18 @@ struct ZhLLPacingSections: View {
 
     var body: some View {
         Section {
-            control("语速", .speed, step: 0.1)
-            control("句末停顿", .sentence, step: 0.1)
-            control("逗号停顿", .comma, step: 0.05)
-            control("对白停顿", .quotation, step: 0.1)
-            control("段落停顿", .paragraph, step: 0.1)
+            control("语速", .speed)
+            control("句末停顿", .sentence)
+            control("逗号停顿", .comma)
+            control("对白停顿", .quotation)
+            control("段落停顿", .paragraph)
         }
         Section {
             HStack(spacing: 12) {
-                action(preview.hasActivePlayback ? "停止试听" : "试听",
-                       icon: preview.hasActivePlayback ? "stop.fill" : "play.fill", perform: togglePreview)
                 action("恢复默认", icon: "arrow.counterclockwise") { update(.init()) }
                     .disabled(pacing == .init())
+                action(preview.hasActivePlayback ? "停止试听" : "试听",
+                       icon: preview.hasActivePlayback ? "stop.fill" : "play.fill", perform: togglePreview)
             }
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
@@ -105,17 +105,17 @@ struct ZhLLPacingSections: View {
         preview.reloadPacing()
     }
 
-    private func control(_ title: String, _ field: SpeechPacing.Field, step: Double) -> some View {
+    private func control(_ title: String, _ field: SpeechPacing.Field) -> some View {
         let value = pacing[keyPath: field.path]
-        return Stepper("\(title)：\(field == .speed ? String(format: "%.1f", value) : String(format: "%g 秒", value))", value: Binding(
+        return Stepper("\(title)：\(String(format: "%.1f", value))\(field == .speed ? "" : " 秒")", value: Binding(
             get: { value },
             // Repeated steps would otherwise drift away from round values.
             set: {
                 var next = pacing
-                next[keyPath: field.path] = ($0 * 100).rounded() / 100
+                next[keyPath: field.path] = ($0 * 10).rounded() / 10
                 update(next)
             }
-        ), in: field.range, step: step)
+        ), in: field.range, step: 0.1)
         .accessibilityIdentifier("pacing.\(field.rawValue)")
     }
 
