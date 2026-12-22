@@ -244,6 +244,21 @@ final class ReaderScrollGestureTests: XCTestCase {
         return app
     }
 
+    func testVoiceScrollsOnIntoTheNextChapterInContinuousReader() throws {
+        try requireOfflineVoice()
+        let app = launchShortChapterReader(chapter: "短章正文，继续向下可以自然读到下一章。河面上的雾慢慢散开，对岸的灯还亮着，船夫收起了桨。",
+                                           extra: ["-pageAnim", "3"])
+        app.buttons["reader.listen.start"].tap()
+        let pause = app.buttons["暂停朗读"], page = app.collectionViews["reader.continuous"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        page.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
+        let passed = expectation(for: NSPredicate(format: "value BEGINSWITH 'chapter=22 ' OR value BEGINSWITH 'chapter=23 '"), evaluatedWith: page)
+        wait(for: [passed], timeout: 45)
+        XCTAssertTrue(pause.exists, "Reaching another chapter must not stop the voice")
+        attachScreenshot(app)
+        app.buttons["reader.listen.close"].tap()
+    }
+
     func testListenCapsuleInEveryReadingMode() throws {
         try requireOfflineVoice()
         let long = String(repeating: "春雨落在乌篷船的顶上，河面泛起细密的涟漪。远处的灯塔亮了一下。\n", count: 20)
